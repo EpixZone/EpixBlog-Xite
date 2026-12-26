@@ -53,6 +53,10 @@ The owner can authorize one xID at a time. The grant lives in the signed `data/u
 
 When access changes, the owner signs a snapshot of the outgoing author's synced posts and comments in the same update that removes posting permission. New readers can see this history even if the node rejects the former author's old manifest. A later edit or deletion takes precedence over the saved copy of that comment. The snapshot cannot include entries the owner has never received. If a declared file is missing from the index or the rules would exceed the transfer limit, the change stops before writing.
 
+## Live updates
+
+The blog uses EpixFrame’s `watchDbQuery` to keep posts, replies, recent comments, blog details and votes current. A tab catches up when it becomes visible or the wrapper reconnects. While an inline editor is open, that section keeps the draft and checks for changes again after save or cancel. Permission checks and signing still read fresh records when needed.
+
 ## Blog logo
 
 A blog using the template logo shows its domain's xID avatar when the signed domain points back to the blog. Owners can open **Blog logo** in the sidebar (under the menu on mobile) to choose their own xID avatar or upload an image. Use **Sign & Publish new content** to share the logo with readers. **Use blog default** restores the original behavior.
@@ -89,6 +93,9 @@ The editing browser suite uses the real page and editor libraries with an in-mem
 npm install --prefix /tmp/epixblog-browser-tests playwright
 /tmp/epixblog-browser-tests/node_modules/.bin/playwright install chromium
 EPIX_BROWSER_TEST_TOOLS=/tmp/epixblog-browser-tests/node_modules node tests/editing-browser.cjs
+EPIX_BROWSER_TEST_TOOLS=/tmp/epixblog-browser-tests/node_modules node --test tests/live-browser.cjs
 ```
+
+The live browser tests drive the bundled EpixFrame through a local wrapper fixture. They check list changes during editing, deletions, and recovery of a thread with an unsent reply.
 
 Set `EPIX_BROWSER_TEST_OUTPUT` to a directory to save screenshots.

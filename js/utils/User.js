@@ -2,8 +2,6 @@
 
   class User {
     constructor() {
-      this.my_post_votes = {};
-      this.my_comment_votes = {};
       this.rules = {};
       this.xid_name = null;
       this.xid_tld = null;
@@ -15,32 +13,6 @@
       this.xid_connecting = false;
       this.xid_connect_callbacks = [];
       this.xid_prompt_shown = false;
-    }
-
-    updateMyInfo(cb) {
-      this.log("Updating user info...");
-      this.updateMyVotes(cb);
-    }
-
-    updateMyVotes(cb) {
-      var self = this;
-      var user_dir = Page.site_info.xid_directory || Page.site_info.auth_address;
-      if (!user_dir) {
-        if (cb) cb();
-        return;
-      }
-      var query = "SELECT 'post_vote' AS type, post_id AS uri FROM json LEFT JOIN post_vote USING (json_id) WHERE directory = 'users/" + user_dir + "' AND file_name = 'data.json'";
-      Page.queryRows(query, function(votes) {
-        if (votes) {
-          for (var i = 0; i < votes.length; i++) {
-            var vote = votes[i];
-            if (vote.type === "post_vote" && vote.uri) {
-              self.my_post_votes[vote.uri] = 1;
-            }
-          }
-        }
-        if (cb) cb();
-      });
     }
 
     resolveXidName(authAddress, cb) {

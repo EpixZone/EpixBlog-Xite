@@ -15,6 +15,12 @@
     "AND NOT EXISTS (SELECT 1 FROM post WHERE post.post_id = p.post_id) " +
     "AND NOT EXISTS (SELECT 1 FROM archived_post WHERE archived_post.post_id = p.post_id)) AS post";
 
+  // Read the active reader's vote in the same snapshot as the count. A
+  // second device can change it without changing the total number of votes.
+  const voteFields = "(SELECT COUNT(*) FROM post_vote WHERE post_vote.post_id = post.post_id) AS votes, " +
+    "post.post_id IN (SELECT post_id FROM post_vote JOIN json USING (json_id) " +
+    "WHERE directory = :viewer AND file_name = 'data.json') AS voted";
+
   // Revoking posts.json can invalidate the author's entire old user manifest.
   // The raw ID index includes tombstones. An edit or deletion supersedes just
   // that reply, even when a new device only has part of the original thread.
@@ -54,7 +60,6 @@
       this.site_info = null;
       this.server_info = null;
       this.page = 1;
-      this.my_post_votes = {};
       this.initial_load = true;
       this.authors = new BlogAuthors(this);
       if (window.BlogLogo && document.querySelector(".blog-logo-controls") && document.querySelector(".avatar-link img.avatar")) {
@@ -105,6 +110,7 @@
         return false;
       });
 
+      this.bindNewPost();
       this.log("inited!");
     }
 
@@ -125,14 +131,42 @@
       this.follow.init();
     }
 
-    queryRows(query, cb, attempt) {
-      this.cmd("dbQuery", [query], (rows) => {
-        if (Array.isArray(rows)) { cb(rows); return; }
-        this.log("Database query is not ready:", rows && rows.error);
-        if ((attempt || 0) < 20) {
-          setTimeout(() => this.queryRows(query, cb, (attempt || 0) + 1), 1500);
-        } else if (this.initial_load) {
-          this.setLoadingProgress(45, "The blog database is still unavailable. Retry loading.");
+    // Keep a single subscription for each visible section. Replacing a view
+    // also invalidates any old replies still in flight.
+    watchRows(name, query, render, checkLegacy = true) {
+      this.watches ??= {};
+      this.watches[name]?.unsubscribe();
+      const withVotes = query.includes(voteFields);
+      const tryLegacy = checkLegacy && withVotes;
+      const reader = this.site_info?.xid_directory || this.site_info?.auth_address;
+      const params = withVotes ? {viewer: reader ? "users/" + reader : null} : null;
+      let loaded = false;
+      this.watches[name] = this.watchDbQuery(query, params, rows => {
+        loaded = true;
+        render(rows);
+      }, {
+        matches: ({event: [kind, path]}) => {
+          if (kind !== "file_done" && kind !== "file_deleted") return true;
+          if (typeof path !== "string" || path === "dbschema.json") return true;
+          if (path === "data/data.json" || path === "data/users/content.json") return true;
+          if (name === "metadata") return false;
+          if (path.endsWith("/post_votes.json")) return name === "posts";
+          if (path.endsWith("/comment_votes.json")) return name === "comments";
+          return path.startsWith("data/");
+        },
+        retries: tryLegacy ? 2 : 20,
+        retryDelay: () => 1500,
+        onError: error => {
+          // Older databases can lack the vote table. Never substitute an
+          // empty result for a failed query or discard a populated view.
+          if (tryLegacy && !loaded && error?.error) {
+            const missing = /no such (table|column).*post_vote/i.test(error.error);
+            const retry = missing ? query.replace(voteFields, "-1 AS votes, 0 AS voted") : query;
+            this.watchRows(name, retry, render, false);
+            return;
+          }
+          this.log("Blog query unavailable:", name, error);
+          if (this.initial_load) this.setLoadingProgress(45, "The blog database is still unavailable. Retry loading.");
         }
       });
     }
@@ -146,7 +180,7 @@
         query = "SELECT key, value FROM json LEFT JOIN keyvalue USING (json_id) WHERE directory = '' AND file_name = 'data.json' " +
           "UNION ALL SELECT 'posting_xid', (" + postingXid + ")";
       }
-      this.queryRows(query, function(res) {
+      this.watchRows("metadata", query, function(res) {
         self.data = {};
         if (res) {
           for (var i = 0; i < res.length; i++) {
@@ -163,7 +197,10 @@
         self.blogLogo?.refresh();
         self.authors?.refresh();
         self.checkPublishbar();
-        if (cb) cb();
+        if (cb) {
+          cb();
+          cb = null;
+        }
       });
     }
 
@@ -176,7 +213,7 @@
         "WHERE post.title IS NOT NULL " +
         "ORDER BY date_added DESC LIMIT 3";
 
-      this.queryRows(query, function(res) {
+      this.watchRows("latest", query, function(res) {
         $(".lastcomments .lastcomment:not(.template)").remove();
         $(".lastcomments").toggle(res.length > 0);
         res.reverse();
@@ -188,6 +225,8 @@
           self.applyLastcommentdata(elem, lastcomment);
         }
         if (cb) cb();
+        cb = null;
+        type = "show";
       });
     }
 
@@ -237,9 +276,7 @@
       if (page > 1) {
         pager.find(".prev").css("display", "inline-block").attr("href", "?page=" + (page - 1));
       }
-      if (has_next) {
-        pager.find(".next").css("display", "inline-block").attr("href", "?page=" + (page + 1));
-      }
+      pager.find(".next").css("display", has_next ? "inline-block" : "none").attr("href", "?page=" + (page + 1));
     }
 
     routeUrl(url) {
@@ -274,42 +311,37 @@
 
     pagePost() {
       var self = this;
-      this.cmd("dbQuery", ["SELECT *, (SELECT COUNT(*) FROM post_vote WHERE post_vote.post_id = post.post_id) AS votes FROM " + visiblePosts + " WHERE post_id = " + this.post_id + " LIMIT 1"], function(res) {
-        var parse_res = function(res) {
-          if (res.length) {
-            var post = res[0];
-            self.applyPostdata($(".post-full"), post, true);
-            $(".post-full").css("display", "block");
-            $(".post-full .like").attr("id", "post_like_" + post.post_id).off("click").on("click", self.submitPostVote);
-            $(".notfound").css("display", "none");
-            if (self.scroll_to_comment) {
-              var target_id = self.scroll_to_comment;
-              Comments.pagePost(self.post_id, function() {
-                setTimeout(function() {
-                  var target = document.getElementById(target_id);
-                  if (target) {
-                    target.scrollIntoView({behavior: "smooth", block: "center"});
-                    $(target).addClass("comment-highlight");
-                    setTimeout(function() { $(target).removeClass("comment-highlight"); }, 1500);
-                  }
-                }, 300);
-              });
-            } else {
-              Comments.pagePost(self.post_id);
-            }
-          } else {
-            $(".notfound").css("display", "block");
-            $(".post-full").css("display", "none");
+      const query = "SELECT *, " + voteFields + " FROM " + visiblePosts + " WHERE post_id = " + this.post_id + " LIMIT 1";
+      this.watchRows("posts", query, function(res) {
+        if ($(".post-full").hasClass("editing-object")) return;
+        if (res.length) {
+          var post = res[0];
+          self.applyPostdata($(".post-full"), post, true);
+          $(".post-full").css("display", "block");
+          $(".post-full .like").attr("id", "post_like_" + post.post_id).off("click").on("click", self.submitPostVote);
+          $(".notfound").css("display", "none");
+          if (!self.watches.comments || Comments.post_id !== post.post_id) {
+            const target_id = self.scroll_to_comment;
+            self.scroll_to_comment = null;
+            Comments.pagePost(post.post_id, target_id && function() {
+              setTimeout(function() {
+                var target = document.getElementById(target_id);
+                if (target) {
+                  target.scrollIntoView({behavior: "smooth", block: "center"});
+                  $(target).addClass("comment-highlight");
+                  setTimeout(function() { $(target).removeClass("comment-highlight"); }, 1500);
+                }
+              }, 300);
+            });
           }
-          self.pageLoaded();
-          User.checkCert();
-        };
-
-        if (!Array.isArray(res)) {
-          self.queryRows("SELECT *, -1 AS votes FROM " + visiblePosts + " WHERE post_id = " + self.post_id + " LIMIT 1", parse_res);
         } else {
-          parse_res(res);
+          self.watches.comments?.unsubscribe();
+          delete self.watches.comments;
+          $(".notfound").css("display", "block");
+          $(".post-full").css("display", "none");
         }
+        if (self.initial_load) User.checkCert();
+        self.pageLoaded();
       });
     }
 
@@ -317,72 +349,64 @@
       var self = this;
       var limit = 15;
       var query = "SELECT post.*, COUNT(comment.post_id) AS comments, " +
-        "(SELECT COUNT(*) FROM post_vote WHERE post_vote.post_id = post.post_id) AS votes " +
+        voteFields + " " +
         "FROM " + visiblePosts + " " +
         "LEFT JOIN " + visibleComments + " ON (comment.blog_post_id = post.post_id) " +
         "GROUP BY post.post_id " +
         "ORDER BY date_published DESC " +
         "LIMIT " + ((this.page - 1) * limit) + ", " + (limit + 1);
 
-      this.cmd("dbQuery", [query], function(res) {
-        var parse_res = function(res) {
-          var s = +(new Date);
-          if (res.length > limit) {
-            res.pop();
-            self.applyPagerdata(self.page, limit, true);
-          } else {
-            self.applyPagerdata(self.page, limit, false);
+      this.watchRows("posts", query, function(res) {
+        if ($(".posts .post").hasClass("editing-object")) return;
+        self.applyPagerdata(self.page, limit, res.length > limit);
+        const displayed = new Set();
+        // Leave unchanged nodes in place, including any playing media.
+        let before = $(".posts .new")[0];
+        for (const post of res.slice(0, limit).reverse()) {
+          const id = "post_" + post.post_id;
+          displayed.add(id);
+          let elem = $("#" + id);
+          if (!elem.length) {
+            elem = $(".post.template").clone().removeClass("template").attr("id", id);
+            elem.find(".like").attr("id", "post_like_" + post.post_id).off("click").on("click", self.submitPostVote);
           }
-
-          res.reverse();
-          for (var i = 0; i < res.length; i++) {
-            var post = res[i];
-            var elem = $("#post_" + post.post_id);
-            if (elem.length === 0) {
-              elem = $(".post.template").clone().removeClass("template").attr("id", "post_" + post.post_id);
-              elem.prependTo(".posts");
-              elem.find(".like").attr("id", "post_like_" + post.post_id).off("click").on("click", self.submitPostVote);
-            }
-            self.applyPostdata(elem, post);
-          }
-          self.pageLoaded();
-          self.log("Posts loaded in", ((+(new Date)) - s), "ms");
-
-          $(".posts .new").off("click").on("click", function(event) {
-            event.preventDefault();
-            if (!self.canEditBlog()) return;
-            self.cmd("fileGet", ["data/data.json"], function(res) {
-              var data = JSON.parse(res);
-              data.post.unshift({
-                post_id: data.next_post_id,
-                title: "New blog post",
-                date_published: (+(new Date)) / 1000,
-                body: "Blog post body"
-              });
-              data.next_post_id += 1;
-
-              var elem = $(".post.template").clone().removeClass("template");
-              self.applyPostdata(elem, data.post[0]);
-              elem.hide();
-              elem.prependTo(".posts").slideDown();
-              self.addInlineEditors(elem);
-
-              self.writeData(data);
-            });
-          });
-        };
-
-        if (!Array.isArray(res)) {
-          var query2 = "SELECT post.*, COUNT(comment.post_id) AS comments, -1 AS votes " +
-            "FROM " + visiblePosts + " " +
-            "LEFT JOIN " + visibleComments + " ON (comment.blog_post_id = post.post_id) " +
-            "GROUP BY post.post_id " +
-            "ORDER BY date_published DESC " +
-            "LIMIT " + ((self.page - 1) * limit) + ", " + (limit + 1);
-          self.queryRows(query2, parse_res);
-        } else {
-          parse_res(res);
+          self.applyPostdata(elem, post);
+          if (elem[0]?.nextElementSibling !== before) elem.insertBefore(before);
+          before = elem[0];
+          if (self.canEditBlog()) self.addInlineEditors(elem);
         }
+        $(".posts > .post:not(.template)").each(function() {
+          if (!displayed.has(this.id)) $(this).remove();
+        });
+        self.pageLoaded();
+      });
+    }
+
+    bindNewPost() {
+      const self = this;
+      $(".posts .new").off("click").on("click", function(event) {
+        event.preventDefault();
+        if (!self.canEditBlog()) return;
+        self.cmd("fileGet", ["data/data.json"], function(res) {
+          var data = JSON.parse(res);
+          data.post.unshift({
+            post_id: data.next_post_id,
+            title: "New blog post",
+            date_published: (+(new Date)) / 1000,
+            body: "Blog post body"
+          });
+          data.next_post_id += 1;
+
+          var elem = $(".post.template").clone().removeClass("template");
+          elem.attr("id", "post_" + data.post[0].post_id);
+          elem.find(".like").attr("id", "post_like_" + data.post[0].post_id).on("click", self.submitPostVote);
+          self.applyPostdata(elem, data.post[0]);
+          elem.hide();
+          elem.prependTo(".posts").slideDown();
+          self.addInlineEditors(elem);
+
+          self.writeData(data);
+        });
       });
     }
 
@@ -394,9 +418,9 @@
       $('pre code').each(function(i, block) {
         hljs.highlightBlock(block);
       });
-      this.event_page_load.resolve();
-      this.cmd("innerLoaded", true);
       if (this.initial_load) {
+        this.event_page_load.resolve();
+        this.cmd("innerLoaded", true);
         this.initial_load = false;
         this.setLoadingProgress(100, "Ready!");
         this.hideLoading();
@@ -447,8 +471,8 @@
       // mid-update the freshly rebuilt db (new data.json "modified" stamp)
       // races the siteInfo still carrying the previous content.json stamp,
       // so the condition flipped true and the bar stuck until the next event.
-      var can_sign = this.site_info && (this.site_info.settings.own || this.site_info.privatekey);
-      if (can_sign && this.data != null && (this.blogLogo?.pendingPublish || this.blogFavicon?.needsPublish() || !this.data["modified"] || this.data["modified"] > this.site_info.content.modified)) {
+      var can_sign = this.site_info?.settings?.own || this.site_info?.privatekey;
+      if (can_sign && this.data != null && (this.blogLogo?.pendingPublish || this.blogFavicon?.needsPublish() || !this.data["modified"] || this.data["modified"] > this.site_info.content?.modified)) {
         $(".publishbar").addClass("visible");
       } else {
         $(".publishbar").removeClass("visible");
@@ -490,6 +514,7 @@
       elem.data("object", "Post:" + post.post_id);
       const byXid = !!post.posting_xid;
       elem.toggleClass("xid-post", byXid);
+      elem.children(".editable-edit").toggle(!byXid && this.canEditBlog());
       $(".posting-xid", elem).text(post.posting_xid || "").prop("hidden", !byXid);
       const title = $(".title .editable", elem);
       if (byXid) title.text(post.title);
@@ -497,6 +522,7 @@
       title.attr("href", "?Post:" + post.post_id + ":" + title_hash).data("content", post.title);
       var date_published = Time.since(post.date_published || (+(new Date)) / 1000);
       post.body = post.body.replace(/^\* \* \*/m, "---");
+      $(".more", elem).css("display", "none");
       if (post.body.match(/^---/m)) {
         date_published += " &middot; " + Time.readtime(post.body);
         $(".more", elem).css("display", "inline-block").attr("href", "?Post:" + post.post_id + ":" + title_hash);
@@ -521,9 +547,7 @@
         $(".like .num", elem).text("");
       }
 
-      if (User.my_post_votes[post.post_id]) {
-        $(".like", elem).addClass("active");
-      }
+      $(".like:not(.loading)", elem).toggleClass("active", !!post.voted);
 
       this.renderPostBody(elem, post, full, byXid);
     }
@@ -572,26 +596,43 @@
       }, 15000);
     }
 
-    onOpenWebsocket(e) {
+    onCloseWebsocket() {
+      this.opening = null;
+    }
+
+    onOpenWebsocket() {
       var self = this;
+      const opening = this.opening = {};
+      // EpixFrame refreshes existing watches itself on reconnect. Refresh
+      // identity and check for late legacy files without routing a second time.
+      if (this.watches?.posts) {
+        this.cmd("siteInfo", {}, info => {
+          if (this.opening !== opening || !info || info.error) return;
+          this.setSiteinfo(info);
+          this.migrateRecords();
+        });
+        return;
+      }
       this.startLoadingTimeout();
       this.setLoadingProgress(10, "Fetching server info...");
       this.cmd("serverInfo", {}, function(ret) {
+        if (self.opening !== opening) return;
         self.server_info = ret;
         var lang = ret.language || "en";
         self.setLoadingProgress(25, "Loading language...");
         loadLanguage(lang, function() {
+          if (self.opening !== opening) return;
           self.setLoadingProgress(45, "Loading data...");
           self.cmd("siteInfo", {}, function(site_info) {
+            if (self.opening !== opening) return;
             self.setLoadingProgress(65, "Loading site info...");
             self.setSiteinfo(site_info);
             self.loadData("new", function() {
-              User.updateMyInfo(function() {
-                self.setLoadingProgress(90, "Rendering page...");
-                self.routeUrl(window.location.search.substring(1));
-                // Migrate only after metadata and identity have loaded.
-                self.migrateRecords();
-              });
+              if (self.opening !== opening) return;
+              self.setLoadingProgress(90, "Rendering page...");
+              self.routeUrl(window.location.search.substring(1));
+              // Migrate only after metadata and identity have loaded.
+              self.migrateRecords();
             });
             translateDOM();
           });
@@ -600,7 +641,7 @@
           // alongside it, this dbQuery beat it on a fast node and rendered
           // comment rows against a null site_info.
           $.when(self.event_site_info).done(function() {
-            self.loadLastcomments("noanim");
+            if (self.opening === opening) self.loadLastcomments("noanim");
           });
         });
       });
@@ -1128,10 +1169,6 @@
       var active = elem.hasClass("active");
       var post_id = elem.attr("id").match("_([0-9]+)$")[1];
 
-      // Keep the local "my vote" set in sync so re-renders (from file_done) do
-      // not drop the active state before updateMyInfo re-reads.
-      if (active) { User.my_post_votes[post_id] = 1; } else { delete User.my_post_votes[post_id]; }
-
       // Optimistic count update.
       var current_num = parseInt(elem.find(".num").text());
       if (!current_num) current_num = 0;
@@ -1145,8 +1182,7 @@
         elem.removeClass("loading");
         if (res !== true) {
           // Revert the optimistic UI on a hard failure.
-          elem.toggleClass("active");
-          if (active) { delete User.my_post_votes[post_id]; } else { User.my_post_votes[post_id] = 1; }
+          elem.toggleClass("active", !active);
           elem.find(".num").text(current_num > 0 ? current_num : "");
         }
         self.log("post vote result", res);
@@ -1179,17 +1215,15 @@
     }
 
     actionSetSiteInfo(message) {
+      // A file notification can beat the siteInfo reply. It has no reliable
+      // ownership or identity snapshot. The initial watches read all rows.
+      if (!this.site_info || !message.params) return;
       this.setSiteinfo(message.params);
       this.checkPublishbar();
     }
 
     reloadPosts() {
-      $(".posts .xid-post, .lastcomments .lastcomment:not(.template)").remove();
-      this.loadData("new", () => {
-        if ($("body").hasClass("page-main")) this.pageMain();
-        if ($("body").hasClass("page-post")) this.pagePost();
-        this.loadLastcomments();
-      });
+      for (const watch of Object.values(this.watches || {})) watch.refresh();
     }
 
     setSiteinfo(site_info) {
@@ -1213,43 +1247,24 @@
       this.event_site_info.resolve(site_info);
       var post_page = $("body").hasClass("page-post");
       var identity_changed = !previous || previous.auth_address !== site_info.auth_address ||
-        previous.cert_user_id !== site_info.cert_user_id;
-      if (post_page || identity_changed || incoming_event?.[0] === "cert_changed") {
+        previous.xid_directory !== site_info.xid_directory || previous.cert_user_id !== site_info.cert_user_id;
+      if (previous && identity_changed && this.watches?.posts) {
+        // Bind the fresh reader to the vote query and retire the old read.
+        if (post_page) this.pagePost();
+        else this.pageMain();
+        this.watches.comments?.refresh();
+      }
+      if (identity_changed || incoming_event?.[0] === "cert_changed") {
         // Show the selected reader's badge on the homepage too, without
         // opening the identity picker just because someone is reading.
         User.checkCert({ prompt: post_page });
       }
-      if (incoming_event?.[0] === "file_done") this.refreshFile(incoming_event[1]);
-      if (incoming_event?.[0] === "cert_changed" && site_info.cert_user_id) this.refreshIdentity();
-    }
-
-    refreshFile(path) {
-      if (path === "data/users/content.json" || /^data\/users\/[^/]+\/posts\.json$/.test(path)) {
-        this.reloadPosts();
-        return;
-      }
-      if (path === "data/data.json") {
-        this.loadData();
-        if ($("body").hasClass("page-main")) this.pageMain();
-        if ($("body").hasClass("page-post")) this.pagePost();
-        return;
-      }
-      if (!/^data\/users\/[^/]+\/(data|comments|comment_votes|post_votes)\.json$/.test(path)) return;
       // A late sync of our own data.json may bring legacy items to migrate.
-      if (this.site_info.auth_address && path === "data/users/" + this.recordUserDir() + "/data.json") {
+      if (incoming_event?.[0] === "file_done" && site_info.auth_address &&
+          incoming_event[1] === "data/users/" + this.recordUserDir() + "/data.json") {
         this.migrateRecords();
       }
-      if ($("body").hasClass("page-post")) {
-        this.pagePost();
-        Comments.loadComments();
-        this.loadLastcomments();
-      }
-      if ($("body").hasClass("page-main")) {
-        RateLimit(500, () => {
-          this.pageMain();
-          this.loadLastcomments();
-        });
-      }
+      if (incoming_event?.[0] === "cert_changed" && site_info.cert_user_id) this.refreshIdentity();
     }
 
     refreshIdentity() {
