@@ -186,6 +186,7 @@
           for (var i = 0; i < res.length; i++) {
             self.data[res[i].key] = res[i].value;
           }
+          if (self.ownerDraft) Object.assign(self.data, self.ownerDraft.profile);
           if (!$(".left").hasClass("editing-object")) {
             $(".left [data-editable='title']").html(self.data.title || "").data("content", self.data.title || "");
             $(".left [data-editable='description']").html(self.data.description ? Text.renderMarked(self.data.description) : "").data("content", self.data.description || "");
@@ -314,6 +315,7 @@
       const query = "SELECT *, " + voteFields + " FROM " + visiblePosts + " WHERE post_id = " + this.post_id + " LIMIT 1";
       this.watchRows("posts", query, function(res) {
         if ($(".post-full").hasClass("editing-object")) return;
+        res = self.withOwnerDrafts(res, self.post_id);
         if (res.length) {
           var post = res[0];
           self.applyPostdata($(".post-full"), post, true);
@@ -358,6 +360,7 @@
 
       this.watchRows("posts", query, function(res) {
         if ($(".posts .post").hasClass("editing-object")) return;
+        res = self.withOwnerDrafts(res);
         self.applyPagerdata(self.page, limit, res.length > limit);
         const displayed = new Set();
         // Leave unchanged nodes in place, including any playing media.
@@ -405,7 +408,7 @@
           elem.prependTo(".posts").slideDown();
           self.addInlineEditors(elem);
 
-          self.writeData(data);
+          self.writeData(data, null, data.post[0].post_id);
         });
       });
     }
@@ -484,8 +487,10 @@
       var self = this;
       var logoChange = this.blogLogo?.pendingPublish;
       var faviconChange = this.blogFavicon?.pendingPublish;
+      const draft = this.ownerDraft;
       var published = function(res) {
         self.log("Publish result:", res);
+        if (res === "ok") self.acceptOwnerDraft(draft);
         if (res === "ok" && logoChange && self.blogLogo.pendingPublish === logoChange) {
           self.blogLogo.pendingPublish = null;
         }
@@ -719,7 +724,7 @@
             return Text.renderMarked(values[i]);
           });
           cb(html);
-        });
+        }, parts[0] === "Post" ? parseInt(parts[1]) : null);
       });
     }
 
@@ -760,7 +765,7 @@
               cb(false);
             }
           }
-        });
+        }, type === "Post" ? id : null);
       });
     }
 
@@ -805,7 +810,7 @@
           self.writeData(data, function(res) {
             if (cb) cb(res === true);
             if (res === true) elem.slideUp();
-          });
+          }, id);
         });
       } else if (type === "Comment") {
         // A delete is a signed tombstone (deleted:true), NOT an array removal:
@@ -844,25 +849,64 @@
       });
     }
 
-    writeData(data, cb) {
-      var self = this;
+    // fileWrite saves a draft, while dbQuery can still return the last
+    // signed root. Keep only locally edited fields over the live counts.
+    withOwnerDrafts(rows, postId) {
+      if (!this.ownerDraft) return rows;
+      const posts = new Map(rows.map(row => [row.post_id, row]));
+      for (const [id, change] of this.ownerDraft.posts) {
+        if (postId != null && id !== postId) continue;
+        if (change) posts.set(id, {...posts.get(id), ...change});
+        else posts.delete(id);
+      }
+      return [...posts.values()].sort((a, b) => b.date_published - a.date_published);
+    }
+
+    acceptOwnerDraft(draft) {
+      if (!draft || this.ownerDraft !== draft) return;
+      this.ownerDraft = null;
+      this.watches?.metadata?.refresh();
+      this.watches?.posts?.refresh();
+    }
+
+    writeData(data, cb, postId) {
       if (!this.canEditBlog()) {
         if (cb) cb(false);
         return;
       }
       if (!data) return this.log("Data missing");
-      this.writeBlogData(data, cb);
+      this.writeBlogData(data, saved => {
+        if (!saved) { if (cb) cb(false); return; }
+        const profile = { ...this.ownerDraft?.profile, modified: data.modified };
+        const posts = new Map(this.ownerDraft?.posts);
+        if (postId == null) {
+          const {title, description, links} = data;
+          Object.assign(profile, {title, description, links});
+        } else {
+          const post = data.post.find(item => item.post_id === postId);
+          posts.set(postId, post && {post_id: postId, title: post.title, body: post.body, date_published: post.date_published});
+        }
+        const draft = this.ownerDraft = {profile, posts};
+        if (cb) cb(true);
+        this.updateManifest(data, draft);
+      });
+    }
+
+    updateManifest(data, draft) {
+      const self = this;
       // Updating title in content.json
       this.cmd("fileGet", ["content.json"], function(content) {
+        if (self.ownerDraft !== draft) return;
         content = content.replace(/"title": ".*?"/, '"title": "' + data.title + '"');
         content = unescape(encodeURIComponent(content));
         self.cmd("fileWrite", ["content.json", btoa(content)], function(res) {
           if (res !== "ok") {
             self.cmd("wrapperNotification", ["error", "Content.json write error: " + res]);
           }
-          if (self.site_info["privatekey"]) {
+          if (res === "ok" && self.site_info["privatekey"] && self.ownerDraft === draft) {
             self.cmd("siteSign", ["stored", "content.json"], function(res) {
               self.log("Sign result", res);
+              if (res === "ok") self.acceptOwnerDraft(draft);
             });
           }
         });
@@ -1237,6 +1281,7 @@
       this.blogFavicon?.refresh();
       if (previous && (previous.settings?.own !== site_info.settings?.own || previous.privatekey !== site_info.privatekey)) {
         const canEdit = this.canEditBlog();
+        if (!canEdit) this.acceptOwnerDraft(this.ownerDraft);
         $(".posts .button.new").css("display", canEdit ? "inline-block" : "none");
         $(".left > .editable-edit, .post > .editable-edit").css("display", canEdit ? "" : "none");
         this.checkPublishbar();

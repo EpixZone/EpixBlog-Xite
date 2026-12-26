@@ -17,10 +17,11 @@ function mount(thread) {
   const posts = [{post_id:1, title:"First post", body:"Hello", date_published:1759201207, votes:0, comments:0}];
   const comments = [];
   const send = (cmd, params) => frame.contentWindow.postMessage({cmd, params}, location.origin);
-  window.blog = {posts, comments, send, starts:0, reads:0};
+  const draft = {title:"Blog", post:structuredClone(posts), next_post_id:2};
+  window.blog = {posts, comments, send, draft, title:draft.title, starts:0, reads:0, signed:0};
   function query(sql) {
     blog.reads++;
-    if (sql.startsWith("SELECT key, value")) return [{key:"title", value:"Blog"}];
+    if (sql.startsWith("SELECT key, value")) return [{key:"title", value:blog.title}];
     if (sql.startsWith("SELECT post.*, COUNT(")) return posts.slice(0,16);
     if (sql.startsWith("SELECT *,")) return posts;
     if (sql.startsWith("SELECT comment.*, post.title")) return comments.slice(0,3);
@@ -35,8 +36,18 @@ function mount(thread) {
       // Peer announcements can arrive before the first siteInfo response.
       return send("setSiteInfo", {address:site.address, event:["file_done", "data/data.json"]});
     }
-    const result = cmd === "dbQuery" ? query(params[0]) :
-      ({siteInfo:site, serverInfo:{language:"en"}, fileGet:'{}', fileList:[]}[cmd] || {});
+    let result = cmd === "dbQuery" ? query(params[0]) :
+      ({siteInfo:site, serverInfo:{language:"en"}, fileGet:'{}', fileList:[], fileWrite:"ok", wrapperPrompt:"test"}[cmd] || {});
+    if (cmd === "fileGet" && params[0] === "data/data.json") result = JSON.stringify(draft);
+    if (cmd === "fileWrite" && params[0] === "data/data.json") {
+      Object.assign(draft, JSON.parse(decodeURIComponent(escape(atob(params[1])))));
+    }
+    if (cmd === "sitePublish" || cmd === "siteSign") {
+      blog.signed++;
+      blog.title = draft.title;
+      posts[0].title = draft.post[0].title;
+      result = "ok";
+    }
     source.postMessage({cmd:"response",to:id,result},origin);
   });
   frame.src = "/index.html" + (thread ? "?Post:1" : "");
@@ -113,4 +124,33 @@ test("a thread catches up after reconnect without losing a draft or reloading", 
   });
   await reply.waitFor({state:"detached"});
   assert.equal(await draft.inputValue(), "Unsent reply");
+});
+
+test("an owner save survives the previous signed snapshot until publication", async t => {
+  const { page, f } = await open(t, false);
+  await f.locator(".left > .editable-edit").click();
+  await f.locator('.left textarea[aria-label="Title"]').fill("My local blog");
+  await f.locator(".editbar .save").click();
+  await page.waitForFunction(() => blog.draft.title === "My local blog");
+  await f.locator("#post_1 > .editable-edit").click();
+  await f.locator('#post_1 textarea.editor[aria-label="Title"]').fill("Saved locally");
+  await f.locator(".editbar .save").click();
+  await page.waitForFunction(() => blog.draft.post[0].title === "Saved locally");
+  await page.evaluate(() => {
+    blog.posts[0].votes = 3;
+    blog.send("wrapperOpenedWebsocket");
+  });
+  await f.locator("#post_1 .like .num").filter({hasText:"3"}).waitFor();
+  const title = f.locator("#post_1 .title");
+  assert.equal(await title.innerText(), "Saved locally");
+  assert.equal(await f.locator(".left h1").innerText(), "My local blog");
+  assert.deepEqual(await page.evaluate(() => [blog.signed, blog.posts[0].title]), [0, "First post"]);
+  await f.locator(".publishbar .button").click();
+  await page.waitForFunction(() => blog.signed === 1);
+  assert.equal(await page.evaluate(() => blog.posts[0].title), "Saved locally");
+  await page.evaluate(() => {
+    blog.posts[0].title = "Later signed edit";
+    blog.send("setSiteInfo", {event:["file_done","data/data.json"]});
+  });
+  await title.filter({hasText:"Later signed edit"}).waitFor();
 });
