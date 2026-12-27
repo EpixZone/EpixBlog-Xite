@@ -47,6 +47,11 @@ function fixture(owner = false) {
   authors.form.elements = {title: {value: "Hello", focus() {}}, body: {value: "A post"}};
   page.reloadPosts = () => { page.data.posting_xid = JSON.parse(store.raw).posting_xid; };
   page.pageMain = () => { store.rendered = true; };
+  // These tests execute the first SQL read of each view against SQLite.
+  page.watchDbQuery = (query, params) => {
+    page.cmd("dbQuery", [query, params]);
+    return {unsubscribe() {}};
+  };
   store.query = sql => {
     if (store.db) return store.db.prepare(sql).all();
     return sql.startsWith("SELECT access.value") ? [{value: page.data.posting_xid}] : [];
@@ -214,6 +219,29 @@ test("lists, permalinks and feeds filter by the signed directory and give legacy
   db.exec("DELETE FROM keyvalue WHERE json_id=2");
   assert.deepEqual(titles(), ["Owner"]);
   assert.deepEqual(db.prepare(schema.feeds.Comments).all(), []);
+});
+
+test("the reader vote and the count come from the same post snapshot", t => {
+  const db = blogDb(t);
+  db.exec(`
+    INSERT INTO json VALUES (1,'','data.json'), (2,'users/alice.epix','data.json'), (3,'users/bob.epix','data.json');
+    INSERT INTO post VALUES (1,'Owner','body',5,1);
+    INSERT INTO post_vote VALUES (1,1,2);
+  `);
+  const {page} = fixture();
+  let read;
+  page.cmd = (cmd, [query, params]) => { read = () => db.prepare(query).get(params); };
+  page.page = 1;
+  Blog.prototype.pageMain.call(page);
+  assert.equal(read().votes, 1);
+  assert.equal(read().voted, 1);
+  db.exec("UPDATE post_vote SET json_id = 3");
+  assert.equal(read().votes, 1);
+  assert.equal(read().voted, 0);
+  page.site_info.xid_directory = "bob.epix";
+  page.post_id = 1;
+  page.pagePost();
+  assert.equal(read().voted, 1);
 });
 
 // A new reader can index the owner's signed snapshot without any of the

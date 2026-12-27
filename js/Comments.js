@@ -41,7 +41,8 @@
         "FROM " + Page.visibleComments + " " +
         "WHERE comment.blog_post_id = " + this.post_id + " ORDER BY date_added DESC";
 
-      Page.queryRows(query, function(comments) {
+      Page.watchRows("comments", query, function(comments) {
+        if ($(".comments .comment").hasClass("editing-object")) return;
         $("#Comments_header").text(comments.length + (comments.length > 1 ? " Comments:" : " Comment:"));
         const displayed = new Set();
         for (var i = 0; i < comments.length; i++) {
@@ -50,7 +51,8 @@
           var comment_address = comment.post_id + "_" + user_address;
           displayed.add("comment_" + comment_address);
           var elem = $(document.getElementById("comment_" + comment_address));
-          if (comment.archived && elem.is("[data-object]:not(.editing-object)")) {
+          const own = user_address === (Page.site_info.xid_directory || Page.site_info.auth_address);
+          if ((!own || comment.archived) && elem.is("[data-object]:not(.editing-object)")) {
             elem.remove();
             elem = $();
           }
@@ -73,6 +75,8 @@
           Page.addInlineEditors(".comments");
         }, 1000);
         if (cb) cb();
+        cb = null;
+        type = "show";
       });
     }
 
@@ -159,10 +163,6 @@
           self.draftRecord = null;
           const textarea = $(".comment-new .comment-textarea");
           if (textarea.val() === body) textarea.val("");
-          self.loadComments();
-          setTimeout(function() {
-            Page.loadLastcomments();
-          }, 1000);
         }
       });
     }

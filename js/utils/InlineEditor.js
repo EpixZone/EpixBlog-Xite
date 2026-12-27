@@ -128,6 +128,10 @@
       window.onbeforeunload = this.beforeunload;
       InlineEditor.active = null;
       this.edit_button.focus();
+      // A live result may have arrived while this object was being edited.
+      // Re-read only its section, even when the database hasn't changed again.
+      const section = {Site: "metadata", Post: "posts", Comment: "comments"}[this.object.data("object").split(":")[0]];
+      Page.watches?.[section]?.refresh();
     }
 
     saveEdit() {
