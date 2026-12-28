@@ -83,7 +83,11 @@
     applyCommentData(elem, comment) {
       if (elem.hasClass("editing-object")) return;
       var user_address = comment.directory.replace("users/", "");
-      $(".comment-body", elem).html(Text.renderMarked(comment.body, {"sanitize": true}));
+      const body = $(".comment-body", elem);
+      if (body.data("content") !== comment.body) {
+        body.html(Text.renderMarked(comment.body, {"sanitize": true})).data("content", comment.body);
+        Text.mountLockr(body[0]);
+      }
 
       // Resolve xID name for commenter
       var resolve_address = user_address;
@@ -106,7 +110,7 @@
       // Add inline editor
       if (!comment.archived && user_address === (Page.site_info.xid_directory || Page.site_info.auth_address)) {
         $(elem).attr("data-object", "Comment:" + comment.post_id).attr("data-deletable", "yes");
-        $(".comment-body", elem).attr("data-editable", "body").data("content", comment.body);
+        body.attr("data-editable", "body");
       }
     }
 
@@ -115,7 +119,9 @@
       var user_name = $(".user_name", elem).text();
       var post_id = elem.attr("id");
       var body_add = "> [" + user_name + "](#" + post_id + "): ";
-      var elem_quote = $(".comment-body", elem).clone();
+      // Quote the original text without viewer controls or permission prompts.
+      const source = $(".comment-body", elem).data("content");
+      const elem_quote = $("<div>").html(Text.renderMarked(source, {sanitize: true}));
       $("blockquote", elem_quote).remove();
       body_add += elem_quote.text().trim().replace(/\n/g, "\n> ");
       body_add += "\n\n";
@@ -130,12 +136,13 @@
         return false;
       }
 
-      var body = $(".comment-new .comment-textarea").val();
-      if (!body) {
+      const draft = $(".comment-new .comment-textarea").val();
+      if (!draft) {
         $(".comment-new .comment-textarea").focus();
         return false;
       }
 
+      const body = window.LockrFile?.portableText(draft) ?? draft;
       this.submitting = true;
       $(".comment-new .button-submit").addClass("loading");
 
@@ -162,7 +169,7 @@
         if (res === true) {
           self.draftRecord = null;
           const textarea = $(".comment-new .comment-textarea");
-          if (textarea.val() === body) textarea.val("");
+          if (textarea.val() === draft) textarea.val("");
         }
       });
     }

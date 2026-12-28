@@ -276,7 +276,8 @@
       if (this.busy || !this.canPost() || this.author !== this.page.site_info.auth_address) return;
       const fields = this.form.elements;
       const title = fields.title.value.trim();
-      const body = fields.body.value.trim();
+      const draft = fields.body.value;
+      const body = (window.LockrFile?.portableText(draft) ?? draft).trim();
       const status = this.form.querySelector("output");
       if (!title || !body) {
         status.textContent = "Enter a title and a post.";

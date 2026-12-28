@@ -93,6 +93,8 @@ const server = http.createServer((req, res) => {
   });
   page.on("dialog", dialog => dialog.dismiss());
   const origin = `http://127.0.0.1:${server.address().port}/`;
+  const localOnly = route => route.request().url().startsWith(origin) ? route.continue() : route.abort();
+  await context.route("**/*", localOnly);
   const titleEditor = '#post_1 textarea.editor[aria-label="Title"]';
   async function reset(width = 1280) {
     await page.setViewportSize({ width, height: 900 });
@@ -115,7 +117,80 @@ const server = http.createServer((req, res) => {
     await page.locator(".editbar .save").click();
     await page.waitForFunction(() => !document.querySelector("textarea.editor, .meditor"));
   }
+  async function checkLockr() {
+    await reset();
+    const profile = await page.evaluate(() => EpixAvatar.profileAddress);
+    const picture = profile + "/data/users/alice.epix/avatar.png?sha512=" + "1".repeat(64);
+    const address = "epix1x8g58j92atv2qt8g3akakh6vufu95ps2v9vvfs";
+    const file = address + "/?file=" + "a".repeat(32);
+    const sender = origin.endsWith(":43110/") ? "http://127.0.0.1:43111/" : "http://127.0.0.1:43110/";
+    const portable = "![Alice](epix://" + picture + ")\n\n[Document](epix://" + file + ")";
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], {origin});
+    async function paste(text) {
+      await page.evaluate(value => navigator.clipboard.writeText(value), text);
+      await page.keyboard.press("Control+v");
+    }
+
+    await startPost();
+    await editBody("replace");
+    await page.evaluate(() => document.querySelector("#post_1 .CodeMirror").CodeMirror.focus());
+    await page.keyboard.press("Control+a");
+    await paste(portable.replaceAll("epix://", sender));
+    const markdown = await page.evaluate(() => document.querySelector("#post_1 .CodeMirror").CodeMirror.getValue());
+    assert.equal(markdown, portable);
+    await saved();
+    const body = await page.evaluate(() => testStore.post[0].body);
+    assert.equal(body, portable);
+
+    await reset();
+    await startPost();
+    await editBody("replace");
+    await page.locator("#post_1 .meditor-editmode").click();
+    await page.waitForFunction(() => $("#post_1 > .body").data("editor").editor.editor.editor.get("nativeEditor").status === "ready");
+    const rich = page.locator("#post_1 .meditor [contenteditable=true].body");
+    await rich.click();
+    await page.keyboard.press("Control+a");
+    await paste(sender + file);
+    assert.equal((await rich.innerText()).trim(), "epix://" + file);
+    await page.locator("#post_1 .meditor-editmode").click();
+    const converted = await page.evaluate(() => document.querySelector("#post_1 .CodeMirror").CodeMirror.getValue());
+    assert.equal(converted.trim(), "epix://" + file);
+    await saved();
+    assert.equal(await page.evaluate(() => testStore.post[0].body.trim()), "epix://" + file);
+    await context.clearPermissions();
+
+    // The avatar helper only trusts an embedded xite with a wrapper origin.
+    await page.route(origin + "reader.html", route => route.fulfill({
+      contentType: "text/html", body: '<iframe name="reader" width="1100" height="800" src="/index.html"></iframe>'
+    }));
+    await page.route(origin + picture, route => route.fulfill({path: path.join(root, "img/avatar.svg")}));
+    await page.goto(origin + "reader.html");
+    const reader = page.frame("reader");
+    await reader.waitForFunction(() => window.testReady);
+    await reader.evaluate(body => {
+      window.reads = [];
+      const cmd = Page.cmd;
+      Page.cmd = (command, params, cb) => {
+        if (command === "wrapperAvatarThumbnailVersion") return cb({version: 1, origin: location.origin});
+        if (command === "publicFileGet") { reads.push(params); return cb(true); }
+        if (command === "corsPermission") { reads.push(params); return Promise.resolve(false); }
+        if (params?.inner_path?.startsWith("cors-")) reads.push(params);
+        return cmd(command, params, cb);
+      };
+      Page.applyPostdata($("#post_1"), {...testStore.post[0], posting_xid: "alice.epix", body});
+    }, body);
+    const image = reader.locator("#post_1 .lockr-picture");
+    await image.scrollIntoViewIfNeeded({timeout: 3000});
+    await reader.waitForFunction(() => document.querySelector("#post_1 .lockr-picture")?.naturalWidth > 0,
+      null, {timeout: 3000});
+    assert.equal(await image.getAttribute("src"), origin + picture);
+    assert.deepEqual(await reader.evaluate(() => reads), [{url: "epix://" + picture, prepare_only: true}]);
+    await reader.locator("#post_1 .lockr-toggle").click();
+    assert.deepEqual(await reader.evaluate(() => reads.slice(1)), [[address]]);
+    console.log("PASS Lockr paste in both editors, reader-local xID pictures and click-only file grants");
+  }
   try {
+    await checkLockr();
     await page.goto(origin + "index.html");
     await page.waitForFunction(() => window.testReady);
     const headerLogo = page.locator(".avatar-link img.avatar");
@@ -372,6 +447,7 @@ const server = http.createServer((req, res) => {
     console.log("PASS comment editing retains the signed record save path");
 
     const touchContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await touchContext.route("**/*", localOnly);
     const touchPage = await touchContext.newPage();
     touchPage.on("pageerror", error => errors.push(error.message));
     await touchPage.goto(origin);

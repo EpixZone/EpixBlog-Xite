@@ -3,6 +3,7 @@
   class Meditor {
     constructor(tag_original, body) {
       this.tag_original = tag_original;
+      this.isBody = tag_original.getAttribute("data-editable") === "body";
       // Profile links use a compact toolbar and plain Markdown textarea.
       this.simple = tag_original.classList.contains("links");
       this.mde = null;
@@ -16,7 +17,7 @@
       this.tag_original.insertAdjacentHTML('beforeBegin', "<div class='meditor'></div>");
       this.tag_container = this.tag_original.previousSibling;
 
-      this.tag_container.insertAdjacentHTML('afterBegin', this.tag_original.outerHTML);
+      this.tag_container.appendChild(this.tag_original.cloneNode(false));
       this.tag_original.style.display = "none";
       this.tag = this.tag_container.firstChild;
       this.tag.removeAttribute("data-editable");
@@ -24,7 +25,7 @@
       this.tag.removeAttribute("id");
 
       if (typeof body === "string") {
-        this.tag.innerHTML = marked(body, {gfm: true, breaks: true});
+        this.tag.innerHTML = this.renderEditor(body);
       }
 
       this.handleEditorLoad = this.handleEditorLoad.bind(this);
@@ -66,7 +67,8 @@
       this.updateEditmodeLabel();
       this.createToolbar();
 
-      // Create ckeditor
+      // Handle plain Lockr links before the rich editor can turn them into local links.
+      if (this.isBody) window.LockrFile?.installPaste(this.tag);
       if (window.AlloyEditor) {
         this.editor = new CustomAlloyEditor(this.tag);
         if (this.handleImageSave) this.editor.handleImageSave = this.handleImageSave;
@@ -75,7 +77,7 @@
       }
 
       // Create markdown editor textfield
-      this.tag.insertAdjacentHTML('beforeBegin', this.tag_original.outerHTML);
+      this.tag.before(this.tag_original.cloneNode(false));
       this.tag_markdown = this.tag.previousSibling;
       this.tag_markdown.removeAttribute("data-editable");
       this.tag_markdown.removeAttribute("tabindex");
@@ -89,6 +91,7 @@
         self.autoHeight(self.tag_markdown.firstChild);
       };
 
+      if (this.isBody && !window.EasyMDE) window.LockrFile?.installPaste(this.tag_markdown.firstChild);
       this.tag_markdown.style.display = "none";
 
       // Always begin with the stored source, including compact profile links.
@@ -127,7 +130,20 @@
       });
       // grow with the content; the window stays the scroll container
       mde.codemirror.setOption("viewportMargin", Infinity);
+      if (this.isBody && window.LockrFile) {
+        mde.codemirror.on("beforeChange", this.portablePaste);
+      }
       return mde;
+    }
+
+    portablePaste(editor, change) {
+      if (change.origin !== "paste") return;
+      // CodeMirror owns the selection. Include the surrounding Markdown so
+      // that a paste inside an existing code fence stays verbatim.
+      const pasted = change.text.join("\n");
+      const replacement = window.LockrFile.portablePaste(editor.getValue(),
+        editor.indexFromPos(change.from), editor.indexFromPos(change.to), pasted);
+      if (replacement !== pasted) change.update(change.from, change.to, replacement.split("\n"));
     }
 
     createToolbar() {
@@ -202,6 +218,7 @@
         e.preventDefault();
         if (this.readOnly) return;
         var url = form.elements.url.value.trim();
+        if (this.isBody && window.LockrFile) url = window.LockrFile.portableText(url);
         if (!this.validUrl(url, this.url_action === "image")) {
           form.querySelector(".meditor-url-error").textContent = "Use a web address, relative path, or " + (this.url_action === "image" ? "image path." : "mailto: link.");
           return;
@@ -230,6 +247,7 @@
 
     validUrl(url, image) {
       if (!url || /[\u0000-\u001f\u007f]/.test(url)) return false;
+      if (this.isBody && Text.isLockr(url)) return true;
       var scheme = url.match(/^([a-z][a-z0-9+.-]*):/i);
       return !scheme || /^(https?|mailto)$/i.test(scheme[1]) && (!image || scheme[1].toLowerCase() !== "mailto");
     }
@@ -262,7 +280,10 @@
       }
       this.tag_url_form.hidden = true;
       if (markdown) this.formatMarkdown(action, url);
-      else if (this.editor) this.editor.format(action, url);
+      else if (this.editor) {
+        if (this.isBody && action === "image" && Text.isLockr(url)) action = "link";
+        this.editor.format(action, url);
+      }
     }
 
     formatMarkdown(action, url) {
@@ -398,12 +419,13 @@
       }
     }
 
+    renderEditor(markdown) {
+      if (this.isBody) return Text.renderMarked(markdown);
+      return marked(markdown, {gfm: true, breaks: true});
+    }
+
     getHtml() {
-      if (this.tag_editmode.classList.contains("markdown")) {
-        return marked(this.getMarkdown(), {gfm: true, breaks: true});
-      } else {
-        return marked(this.getMarkdown(), {gfm: true, breaks: true});
-      }
+      return this.renderEditor(this.getMarkdown());
     }
 
     handleEditmodeChange(e, preset_markdown) {

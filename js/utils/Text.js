@@ -1,8 +1,17 @@
 (function() {
 
   class Renderer extends marked.Renderer {
+    link(href, title, text) {
+      // Pass validated links through the delegate sanitizer as inert fragments.
+      if (this.options.byXid && window.Text.isLockr(href)) href = "#" + href;
+      return super.link(href, title, text);
+    }
+
     image(href, title, text) {
-      return "<code>![" + text + "](" + href + ")</code>";
+      if (window.Text.isLockr(href)) return this.link(href, title, text || href);
+      if (!this.options.sanitize) return super.image(href, title, text);
+      const literal = href.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return "<code>![" + text + "](" + literal + ")</code>";
     }
   }
 
@@ -19,12 +28,27 @@
       }
     }
 
+    isLockr(href) {
+      const files = window.LockrFile;
+      return files && href.startsWith("epix://") && (files.isPicture(href) || files.parse(href));
+    }
+
+    mountLockr(body) {
+      if (!window.LockrViewer || !body) return;
+      for (const link of body.querySelectorAll('a[href^="#epix://"]')) {
+        const href = link.getAttribute("href").slice(1);
+        if (this.isLockr(href)) link.setAttribute("href", href);
+      }
+      window.LockrViewer.mount(body);
+    }
+
     renderMarked(text, options) {
       if (!options) options = {};
       options["gfm"] = true;
       options["breaks"] = true;
-      if (options.sanitize) {
-        options["renderer"] = window.renderer;
+      if (!options.profile) {
+        options.renderer = window.renderer;
+        text = window.LockrFile?.portableText(text) ?? text;
       }
       text = text.replace(/((?<=\s|^)http[s]?:\/\/.*?)(?=\s|$)/g, '<$1>');
       text = marked(text, options);
