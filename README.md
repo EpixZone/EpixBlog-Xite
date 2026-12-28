@@ -61,6 +61,11 @@ The blog uses EpixFrame’s `watchDbQuery` to keep posts, replies, recent commen
 
 A blog using the template logo shows its domain's xID avatar when the signed domain points back to the blog. Owners can open **Blog logo** in the sidebar (under the menu on mobile) to choose their own xID avatar or upload an image. Use **Sign & Publish new content** to share the logo with readers. **Use blog default** restores the original behavior.
 
+When an xID profile uses the public xID Lockr, a visible badge, comment
+or blog logo requests just that picture through EpixNet. The node verifies
+the signed file and its revision before showing it. Other Lockr files stay
+outside this permission. Existing web avatars keep their usual display path.
+
 ## Tab icon
 
 Owners can open **Tab icon (favicon)** in the same sidebar to use the current blog logo, upload a PNG, JPEG or WebP, or restore the original tab icon. Choose **Sign & Publish new content**, then reopen the blog tab to see the new icon in the browser. An uploaded icon stays with the blog when it is shared.
