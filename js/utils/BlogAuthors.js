@@ -4,6 +4,26 @@
   const rulesPath = "data/users/content.json";
   const collection = "posts.json";
   const syncTimeoutMs = 120000;
+  const changedPost = "This post changed or is no longer available. Sync the blog and reopen the post.";
+
+  // The database gives us the visible text. The signed history also has the
+  // creator, nonce and clocks needed to supersede it without changing its ID.
+  function postVersion(post, records) {
+    const versions = records.filter(r => r?.post_id === post.post_id);
+    versions.sort((a, b) => a.clock - b.clock || (a.sign > b.sign ? 1 : -1));
+    const latest = versions.at(-1);
+    if (!latest || latest.title !== post.title || latest.body !== post.body ||
+        latest.date_published !== post.date_published) throw new Error(changedPost);
+    const original = versions.find(r => r.xid_edit_of === undefined &&
+      (latest.xid_edit_of === undefined || r.sign === latest.xid_edit_of));
+    if (!original?.sign || !original.author || !original.nonce || !Number.isSafeInteger(original.date_added) ||
+        versions.some(r => r.deleted || !Number.isSafeInteger(r.clock) || r.clock >= Number.MAX_SAFE_INTEGER ||
+          r.nonce !== original.nonce || r.date_added !== original.date_added ||
+          r.date_published !== original.date_published || (r.xid_edit_of === undefined && r.author !== original.author))) {
+      throw new Error("Could not verify the original post. Sync the blog and try again.");
+    }
+    return {original, clock: latest.clock};
+  }
 
   // EpixNet authenticates each device against the chain for this directory.
   // Only this include is owner-signed. A name in a post or a reader's
@@ -59,19 +79,14 @@
   class BlogAuthors {
     constructor(page) {
       this.page = page;
+      this.confirming = false;
       this.controls = document.querySelector(".blog-author-controls");
       this.name = this.controls.querySelector("input");
       this.controls.querySelector(".grant-author").onclick = () => this.configure(this.name.value.trim().toLowerCase());
       this.controls.querySelector(".remove-author").onclick = () => this.configure(null);
       this.open = document.querySelector(".new-xid-post");
       this.form = document.querySelector(".xid-composer");
-      this.open.onclick = () => {
-        if (!this.canPost()) return;
-        this.author = this.page.site_info.auth_address;
-        this.form.hidden = false;
-        this.refresh();
-        this.form.elements.title.focus();
-      };
+      this.open.onclick = () => this.compose();
       this.form.onsubmit = event => {
         event.preventDefault();
         return this.submit();
@@ -91,6 +106,27 @@
         info.cert_user_id === name.split(".")[0] + "@xid.epix";
     }
 
+    setPostActions(element, post) {
+      let actions = element.querySelector(".xid-actions");
+      if (!post.live_xid) {
+        actions?.remove();
+        return;
+      }
+      if (!actions) {
+        actions = document.querySelector("#xid-actions").content.firstElementChild.cloneNode(true);
+        element.querySelector(".details").append(actions);
+      }
+      actions.dataset.xid = post.posting_xid;
+      actions.querySelector(".edit-post").onclick = () => this.compose(post);
+      actions.querySelector(".delete-post").onclick = () => this.removePost(post);
+      this.refreshActions(actions);
+    }
+
+    refreshActions(actions) {
+      actions.hidden = !this.canPost() || actions.dataset.xid !== this.page.data.posting_xid ||
+        !this.form.hidden || this.confirming;
+    }
+
     refresh() {
       const name = this.page.data?.posting_xid;
       this.controls.hidden = !this.isOwner() || !this.page.data;
@@ -101,9 +137,10 @@
       this.controls.querySelector(".remove-author").hidden = !name;
       const canPost = this.canPost();
       this.open.textContent = canPost ? "Post as " + name : "";
-      this.open.hidden = !canPost || !this.form.hidden;
+      this.open.hidden = !canPost || !this.form.hidden || this.confirming;
+      for (const actions of document.querySelectorAll(".xid-actions")) this.refreshActions(actions);
       if (!this.form.hidden) {
-        const matches = canPost && this.page.site_info.auth_address === this.author;
+        const matches = this.matchesAuthor();
         const submit = this.form.querySelector(".submit-post");
         if (submit.disabled !== !matches) {
           submit.disabled = !matches;
@@ -264,21 +301,125 @@
       }
     }
 
+    matchesAuthor() {
+      return this.canPost() && this.author === this.page.site_info.auth_address &&
+        this.xid === this.page.data.posting_xid;
+    }
+
+    compose(post = null, deleting = false) {
+      if (!this.canPost() || !this.form.hidden || this.confirming ||
+          (post && (!post.live_xid || post.posting_xid !== this.page.data.posting_xid))) return;
+      this.author = this.page.site_info.auth_address;
+      this.xid = this.page.data.posting_xid;
+      this.post = post;
+      this.deleting = deleting;
+      const legend = post ? "Edit post" : "New post";
+      this.form.querySelector("legend").textContent = deleting ? "Delete post" : legend;
+      this.form.querySelector(".cancel-post").textContent = "Cancel";
+      this.form.querySelector(".submit-post").textContent = deleting ? "Delete post" : "Sign and publish";
+      const {title, body} = this.form.elements;
+      title.readOnly = body.readOnly = deleting;
+      if (post) {
+        title.value = post.title;
+        body.value = post.body;
+      }
+      this.form.hidden = false;
+      this.refresh();
+      if (deleting) return this.submit();
+      title.focus();
+    }
+
+    async removePost(post) {
+      if (!this.canPost() || this.confirming || !this.form.hidden) return;
+      const author = this.page.site_info.auth_address;
+      this.confirming = true;
+      this.refresh();
+      let answer;
+      try {
+        answer = await this.page.cmd("wrapperConfirm", ["Delete this xID post and publish the deletion?", "Delete"]);
+      } catch {
+        this.page.cmd("wrapperNotification", ["error", "Could not confirm the deletion. Please try again."]);
+        return;
+      } finally {
+        this.confirming = false;
+        this.refresh();
+      }
+      if ((answer === 1 || answer === true) && author === this.page.site_info.auth_address) {
+        return this.compose(post, true);
+      }
+    }
+
     close() {
       this.form.reset();
       this.form.querySelector("output").textContent = "";
       this.form.hidden = true;
-      this.record = null;
+      this.record = this.post = this.pendingPublish = null;
       this.refresh();
     }
 
+    async checkAccess() {
+      const rules = await this.page.cmd("fileRules", [this.page.recordContentPath()]);
+      if (rules?.merge_files?.[collection]?.class !== "epix-orset-1" || !this.matchesAuthor()) {
+        throw new Error("Posting access has changed. Check the connected xID.");
+      }
+    }
+
+    async revision(title, body) {
+      const post = this.post;
+      const [current, raw] = await Promise.all([
+        this.page.currentXidPost(post.post_id),
+        this.page.cmd("fileGet", {inner_path: this.page.recordPath(collection), required: true})
+      ]);
+      if (!current?.live_xid || current.posting_xid !== this.xid || current.title !== post.title ||
+          current.body !== post.body || current.date_published !== post.date_published) throw new Error(changedPost);
+      const history = JSON.parse(raw);
+      if (history?.record_format !== "epix-orset-1" || !Array.isArray(history.post)) throw new Error(changedPost);
+      const {original, clock} = postVersion(post, history.post);
+      const {post_id, nonce, date_added, date_published} = original;
+      const record = {post_id, nonce, date_added, date_published, supersedes: clock,
+        clock: Math.max(clock + 1, Date.now()), deleted: this.deleting, body: this.deleting ? "" : body};
+      if (!this.deleting) record.title = title;
+      if (original.author !== this.author) {
+        if (this.page.server_info?.xid_record_edits !== true) {
+          throw new Error("Update EpixNet to edit from a linked device, or use the original device.");
+        }
+        record.xid_edit_of = original.sign;
+      }
+      return record;
+    }
+
+    async saveChanges(title, body) {
+      // A successful write may already hide a deleted post. Retry publication
+      // directly instead of looking up the post or signing another version.
+      if (!this.pendingPublish) {
+        const record = await this.revision(title, body);
+        if (!this.matchesAuthor()) throw new Error("The connected identity changed.");
+        this.pendingPublish = await this.page.writeRecord(collection, record);
+      }
+      await this.pendingPublish();
+    }
+
+    async createPost(title, body) {
+      // Keep the nonce and date across retries so a timeout cannot duplicate a post.
+      if (!this.record) {
+        const now = Time.timestamp();
+        this.record = {nonce: this.page.randNonce(), date_added: now, date_published: now,
+          clock: Date.now(), supersedes: 0, deleted: false, title, body};
+      } else if (this.record.title !== title || this.record.body !== body) {
+        const previous = this.record.clock;
+        Object.assign(this.record, {title, body, supersedes: previous, clock: Math.max(previous + 1, Date.now())});
+      }
+      const saved = await this.page.saveRecord(collection, this.record);
+      if (!saved) throw new Error("Could not publish. Your draft is still open.");
+    }
+
     async submit() {
-      if (this.busy || !this.canPost() || this.author !== this.page.site_info.auth_address) return;
+      if (this.busy || this.form.hidden || !this.matchesAuthor()) return;
       const fields = this.form.elements;
       const title = fields.title.value.trim();
       const body = fields.body.value.trim();
       const status = this.form.querySelector("output");
-      if (!title || !body) {
+      if (!this.deleting && (!title || !body)) {
         status.textContent = "Enter a title and a post.";
         return;
       }
@@ -286,26 +427,21 @@
       status.textContent = "Publishing…";
       this.form.querySelector("fieldset").disabled = true;
       try {
-        const rules = await this.page.cmd("fileRules", [this.page.recordContentPath()]);
-        if (rules?.merge_files?.[collection]?.class !== "epix-orset-1" ||
-            !this.canPost() || this.author !== this.page.site_info.auth_address) {
-          throw new Error("Posting access has changed. Check the connected xID.");
-        }
-        // Keep the nonce and date across retries so a timeout cannot duplicate a post.
-        if (!this.record) {
-          const now = Time.timestamp();
-          this.record = {nonce: this.page.randNonce(), date_added: now, date_published: now,
-            clock: Date.now(), supersedes: 0, deleted: false, title, body};
-        } else if (this.record.title !== title || this.record.body !== body) {
-          const previous = this.record.clock;
-          Object.assign(this.record, {title, body, supersedes: previous, clock: Math.max(previous + 1, Date.now())});
-        }
-        const saved = await this.page.saveRecord(collection, this.record);
-        if (!saved) throw new Error("Could not publish. Your draft is still open.");
+        await this.checkAccess();
+        if (this.post) await this.saveChanges(title, body);
+        else await this.createPost(title, body);
         this.close();
-        this.page.pageMain();
+        this.page.reloadPosts();
       } catch (error) {
-        status.textContent = error.message || "Could not publish. Your draft is still open.";
+        if (this.pendingPublish) {
+          fields.title.readOnly = fields.body.readOnly = true;
+          this.form.querySelector(".submit-post").textContent = "Retry publication";
+          this.form.querySelector(".cancel-post").textContent = "Close";
+          status.textContent = "Saved locally. Could not publish the change. Try again.";
+        } else {
+          status.textContent = error.message || "Could not publish. Your draft is still open.";
+        }
+        status.scrollIntoView({block: "nearest"});
       } finally {
         this.form.querySelector("fieldset").disabled = false;
         this.busy = false;
