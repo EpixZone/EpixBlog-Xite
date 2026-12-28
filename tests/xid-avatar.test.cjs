@@ -280,15 +280,15 @@ test("an embedded reader badge requests a thumbnail at screen resolution", { tim
 test("an xID Lockr badge loads its signed PNG and refuses arbitrary Epix paths", async () => {
   const { page, take, find, window, user, calls } = setup("page-main", true);
   const url = "epix://" + window.EpixAvatar.profileAddress + "/data/users/alice.epix/avatar.png?sha512=" + "b".repeat(64);
-  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
   page.setSiteinfo(identity("alice"));
   take("xidResolve").cb(profile("alice", url));
   await new Promise(setImmediate);
   const read = take("publicFileGet");
   assert.equal(read.params.url, url);
-  read.cb(png);
+  assert.equal(read.params.prepare_only, true);
+  read.cb(true);
   await new Promise(setImmediate);
-  assert.equal(find("img")[0].attrs.src, "data:image/png;base64," + png);
+  assert.equal(find("img")[0].attrs.src, url.replace("epix://", "https://").replace("/data/", ".epix/data/"));
   user.xid_avatar = "epix://photos.epix/avatar.png";
   user.showXidTag("alice.epix");
   await new Promise(setImmediate);
