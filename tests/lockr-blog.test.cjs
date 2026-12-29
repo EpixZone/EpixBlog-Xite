@@ -9,8 +9,9 @@ const local = "http://localhost:43110/" + path;
 const portable = "epix://" + path;
 
 const {EpixFrame} = require("../js/lib/epixframe.js");
-globalThis.window = {location: {pathname: "/"}, EpixFrame};
-require("../js/utils/LockrFile.js");
+globalThis.window = {location: {pathname: "/"}, EpixFrame, EpixFiles: require("../js/lib/epix-files.js")};
+require("../js/lib/epix-avatar.js");
+require("../js/utils/SharedFiles.js");
 let paste;
 globalThis.document = {addEventListener(name, listener) { if (name === "paste") paste = listener; }};
 window.EpixFrame = class { log() {} };
@@ -56,7 +57,7 @@ test("delegate links are inert until validated after sanitizing", () => {
   const links = [anchor("#" + portable), anchor("#epix://untrusted")];
   const body = {querySelectorAll: () => links};
   let mounted;
-  window.LockrViewer = {mount: value => { mounted = value; }};
+  window.SharedFiles.mount = value => { mounted = value; };
   Text.mountLockr(body);
   assert.equal(mounted, body);
   assert.deepEqual(links.map(link => link.href), [portable, "#epix://untrusted"]);

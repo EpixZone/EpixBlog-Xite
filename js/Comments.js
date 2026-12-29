@@ -142,7 +142,7 @@
         return false;
       }
 
-      const body = window.LockrFile?.portableText(draft) ?? draft;
+      const body = window.SharedFiles?.portableText(draft) ?? draft;
       this.submitting = true;
       $(".comment-new .button-submit").addClass("loading");
 

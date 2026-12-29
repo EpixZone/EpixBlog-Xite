@@ -675,7 +675,7 @@
 
     portableContent(type, elem, content) {
       if (type === "Site" || elem.data("editable") !== "body" || typeof content !== "string") return content;
-      return window.LockrFile?.portableText(content) ?? content;
+      return window.SharedFiles?.portableText(content) ?? content;
     }
 
     saveContent(elem, content, cb) {
@@ -1336,7 +1336,7 @@
     }
   }
 
-  window.LockrFile?.installPaste(document, ".xid-composer textarea[name=body], .comment-textarea, .comment textarea.editor");
+  window.SharedFiles?.installPaste(document, ".xid-composer textarea[name=body], .comment-textarea, .comment textarea.editor");
   window.Page = new EpixBlog();
 
 })();

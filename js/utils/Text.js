@@ -29,17 +29,17 @@
     }
 
     isLockr(href) {
-      const files = window.LockrFile;
-      return files && href.startsWith("epix://") && (files.isPicture(href) || files.parse(href));
+      const files = window.SharedFiles;
+      return files?.accepts(href);
     }
 
     mountLockr(body) {
-      if (!window.LockrViewer || !body) return;
+      if (!window.SharedFiles || !body) return;
       for (const link of body.querySelectorAll('a[href^="#epix://"]')) {
         const href = link.getAttribute("href").slice(1);
         if (this.isLockr(href)) link.setAttribute("href", href);
       }
-      window.LockrViewer.mount(body);
+      window.SharedFiles.mount(body);
     }
 
     renderMarked(text, options) {
@@ -48,7 +48,7 @@
       options["breaks"] = true;
       if (!options.profile) {
         options.renderer = window.renderer;
-        text = window.LockrFile?.portableText(text) ?? text;
+        text = window.SharedFiles?.portableText(text) ?? text;
       }
       text = text.replace(/((?<=\s|^)http[s]?:\/\/.*?)(?=\s|$)/g, '<$1>');
       text = marked(text, options);

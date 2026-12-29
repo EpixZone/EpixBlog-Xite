@@ -68,7 +68,7 @@
       this.createToolbar();
 
       // Handle plain Lockr links before the rich editor can turn them into local links.
-      if (this.isBody) window.LockrFile?.installPaste(this.tag);
+      if (this.isBody) window.SharedFiles?.installPaste(this.tag);
       if (window.AlloyEditor) {
         this.editor = new CustomAlloyEditor(this.tag);
         if (this.handleImageSave) this.editor.handleImageSave = this.handleImageSave;
@@ -91,7 +91,7 @@
         self.autoHeight(self.tag_markdown.firstChild);
       };
 
-      if (this.isBody && !window.EasyMDE) window.LockrFile?.installPaste(this.tag_markdown.firstChild);
+      if (this.isBody && !window.EasyMDE) window.SharedFiles?.installPaste(this.tag_markdown.firstChild);
       this.tag_markdown.style.display = "none";
 
       // Always begin with the stored source, including compact profile links.
@@ -130,7 +130,7 @@
       });
       // grow with the content; the window stays the scroll container
       mde.codemirror.setOption("viewportMargin", Infinity);
-      if (this.isBody && window.LockrFile) {
+      if (this.isBody && window.SharedFiles) {
         mde.codemirror.on("beforeChange", this.portablePaste);
       }
       return mde;
@@ -141,7 +141,7 @@
       // CodeMirror owns the selection. Include the surrounding Markdown so
       // that a paste inside an existing code fence stays verbatim.
       const pasted = change.text.join("\n");
-      const replacement = window.LockrFile.portablePaste(editor.getValue(),
+      const replacement = window.SharedFiles.portablePaste(editor.getValue(),
         editor.indexFromPos(change.from), editor.indexFromPos(change.to), pasted);
       if (replacement !== pasted) change.update(change.from, change.to, replacement.split("\n"));
     }
@@ -218,7 +218,7 @@
         e.preventDefault();
         if (this.readOnly) return;
         var url = form.elements.url.value.trim();
-        if (this.isBody && window.LockrFile) url = window.LockrFile.portableText(url);
+        if (this.isBody && window.SharedFiles) url = window.SharedFiles.portableText(url);
         if (!this.validUrl(url, this.url_action === "image")) {
           form.querySelector(".meditor-url-error").textContent = "Use a web address, relative path, or " + (this.url_action === "image" ? "image path." : "mailto: link.");
           return;

@@ -456,8 +456,9 @@
  "inner_path": "content.json",
  "modified": 1797641717,
  "optional": "data/video/.*mp4",
+ "prerequisites": [{"address": "epix18ketw9pqv0lyu9qfclfqf3qmsvge8d9655a8lkhzqxckc0hjvd2qfnkx2a", "title": "Epix Lockr", "required": false}],
  "order_policy": {
-  "first_paint": ["index.html","css/all.css","js/lib/00-jquery.min.js","js/lib/jquery.csslater.js","js/lib/jquery.cssanim.js","js/lib/highlight.min.js","js/lib/marked.min.js","js/lib/purify.min.js","js/lib/zoom.min.js","js/lib/pnglib.js","js/lib/identicon.js","js/lib/epixframe.js","js/lib/epix-avatar.js","js/utils/LockrFile.js","js/lib/lockr/pdf-viewer.js","js/utils/LockrStream.js","js/utils/LockrViewer.js","js/utils/LogMixin.js","js/utils/RateLimit.js","js/utils/Time.js","js/utils/Text.js","js/utils/Translate.js","js/utils/Menu.js","js/utils/Meditor.js","js/utils/CustomAlloyEditor.js","js/utils/InlineEditor.js","js/utils/User.js","js/utils/BlogAuthors.js","js/utils/BlogLogo.js","js/utils/BlogFavicon.js","js/utils/Follow.js","js/Comments.js","js/EpixBlog.js","img/logo.svg","img/avatar.svg","data/data.json"],
+  "first_paint": ["index.html","css/all.css","js/lib/00-jquery.min.js","js/lib/jquery.csslater.js","js/lib/jquery.cssanim.js","js/lib/highlight.min.js","js/lib/marked.min.js","js/lib/purify.min.js","js/lib/zoom.min.js","js/lib/pnglib.js","js/lib/identicon.js","js/lib/epixframe.js","js/lib/epix-avatar.js","js/lib/epix-files.js","js/utils/SharedFiles.js","js/utils/LogMixin.js","js/utils/RateLimit.js","js/utils/Time.js","js/utils/Text.js","js/utils/Translate.js","js/utils/Menu.js","js/utils/Meditor.js","js/utils/CustomAlloyEditor.js","js/utils/InlineEditor.js","js/utils/User.js","js/utils/BlogAuthors.js","js/utils/BlogLogo.js","js/utils/BlogFavicon.js","js/utils/Follow.js","js/Comments.js","js/EpixBlog.js","img/logo.svg","img/avatar.svg","data/data.json"],
   "prefetch": ["alloy-editor/all.js","alloy-editor/all.css","img/favicon.ico"]
  },
  "postmessage_nonce_security": true,
