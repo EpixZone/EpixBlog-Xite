@@ -111,6 +111,7 @@
     }
 
     stopEdit() {
+      window.SharedFiles?.cancelAttachments?.(this.object[0]);
       this.fields.forEach((field) => {
         if (field.editor) field.editor.remove();
         field.editor = null;
@@ -135,7 +136,7 @@
     }
 
     saveEdit() {
-      if (this.saving) return false;
+      if (this.saving || window.SharedFiles?.attachmentsPending?.(this.object[0])) return false;
       var changes = this.fields.filter((field) => field.editor && field.editor.val() !== field.raw_before)
         .map((field) => ({field: field, elem: field.elem, content: field.editor.val()}));
       if (!changes.length) {

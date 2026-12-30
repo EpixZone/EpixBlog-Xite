@@ -429,7 +429,7 @@
     }
 
     handleEditmodeChange(e, preset_markdown) {
-      if (e && this.readOnly) return false;
+      if (e && (this.readOnly || window.SharedFiles?.attachmentsPending?.(this.tag_container))) return false;
       if (this.tag_url_form) this.tag_url_form.hidden = true;
       if (this.tag_editmode.classList.contains("markdown")) {
         // Change to ckeditor
@@ -464,7 +464,16 @@
           this.autoHeight(textarea);
         }
       }
-      this.tag_editmode.classList.toggle("markdown");
+      const source = this.tag_editmode.classList.toggle("markdown");
+      // Only attach to the visible editor so a pending upload can never
+      // insert a link into the hidden draft or a different post.
+      if (this.isBody) {
+        this.detachFiles?.();
+        const editor = source ? this.tag_markdown.firstChild : this.tag;
+        this.detachFiles = window.SharedFiles?.installAttachments?.(editor, null, {
+          getCodeMirror: () => source && this.mde?.codemirror
+        });
+      }
       this.updateEditmodeLabel();
       return false;
     }
@@ -495,6 +504,7 @@
 
     remove() {
       this.removed = true;
+      this.detachFiles?.();
       document.removeEventListener("selectionchange", this.handleSelection);
       if (this.mde) {
         this.mde.toTextArea();

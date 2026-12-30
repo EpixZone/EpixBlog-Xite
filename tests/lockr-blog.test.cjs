@@ -12,7 +12,8 @@ const {EpixFrame} = require("../js/lib/epixframe.js");
 globalThis.window = {location: {pathname: "/"}, EpixFrame, EpixFiles: require("../js/lib/epix-files.js")};
 require("../js/lib/epix-avatar.js");
 require("../js/utils/SharedFiles.js");
-let paste;
+let paste, attachmentFields;
+window.SharedFiles.installAttachments = (_, selector) => { attachmentFields = selector; };
 globalThis.document = {addEventListener(name, listener) { if (name === "paste") paste = listener; }};
 window.EpixFrame = class { log() {} };
 globalThis.LogMixin = {};
@@ -25,6 +26,7 @@ globalThis.Text = Text;
 
 test("delegated paste replaces the selected text in comments and xID posts", () => {
   for (const selector of [".comment-textarea", ".comment textarea.editor", ".xid-composer textarea[name=body]"]) {
+    assert.ok(attachmentFields.split(", ").includes(selector));
     const input = {
       value: "before old after", selectionStart: 7, selectionEnd: 10, ownerDocument: document,
       closest(selectors) { if (selectors.split(", ").includes(selector)) return this; },

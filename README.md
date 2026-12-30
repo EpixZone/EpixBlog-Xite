@@ -68,6 +68,12 @@ outside this permission. Existing web avatars keep their usual display path.
 
 ## Share files and films
 
+Choose **Attach from Lockr** in the editor to select existing files. You
+can also drop files or paste a screenshot into the draft. Choose the
+destination in Lockr and review the file permissions before uploading.
+When the links appear, review the draft before publishing the post or comment.
+Cancel a pending attachment to keep editing without it.
+
 Paste a copied xID picture or Lockr file address into a post or comment.
 The rich text and Markdown editors convert recognized links to `epix://`.
 Delegated authors can share links the same way.

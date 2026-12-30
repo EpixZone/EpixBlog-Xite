@@ -265,6 +265,7 @@
     }
 
     close() {
+      window.SharedFiles?.cancelAttachments?.(this.form);
       this.form.reset();
       this.form.querySelector("output").textContent = "";
       this.form.hidden = true;
@@ -273,6 +274,7 @@
     }
 
     async submit() {
+      if (window.SharedFiles?.attachmentsPending?.(this.form)) return;
       if (this.busy || !this.canPost() || this.author !== this.page.site_info.auth_address) return;
       const fields = this.form.elements;
       const title = fields.title.value.trim();

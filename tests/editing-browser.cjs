@@ -117,6 +117,57 @@ const server = http.createServer((req, res) => {
     await page.locator(".editbar .save").click();
     await page.waitForFunction(() => !document.querySelector("textarea.editor, .meditor"));
   }
+  async function checkAttachmentEditors() {
+    await reset();
+    await startPost();
+    await editBody("Unpublished");
+    const link = "epix://epix1x8g58j92atv2qt8g3akakh6vufu95ps2v9vvfs/?file=";
+    const source = page.locator("#post_1 .CodeMirror");
+    const attach = page.locator("#post_1 .epix-attach");
+    await page.evaluate(() => {
+      window.requests = [];
+      Page.openPicker = () => {
+        const {port1, port2} = new MessageChannel();
+        window.picker = port2;
+        port2.onmessage = ({data}) => {
+          if (data.type === "request") requests.push(data.files.map(file => file.name));
+        };
+        port2.postMessage({type: "ready"});
+        return port1;
+      };
+    });
+    assert.equal(await attach.count(), 1);
+    await source.evaluate(cm => {
+      cm.CodeMirror.setCursor({line: 0, ch: 11});
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["PDF"], "notes.pdf", {type: "application/pdf"}));
+      cm.dispatchEvent(new DragEvent("drop", {dataTransfer, bubbles: true, cancelable: true}));
+    });
+    await page.waitForFunction(() => requests.length === 1, null, {timeout: 5000});
+    await page.locator(".editbar .save").click();
+    await page.locator("#post_1 .meditor-editmode").click();
+    assert.ok(await source.isVisible());
+    const pdf = link + "a".repeat(32);
+    await page.evaluate(pdf => picker.postMessage({type: "result", links: [pdf]}), pdf);
+    await page.waitForFunction(() => !SharedFiles.attachmentsPending(document));
+    assert.equal(await source.evaluate(cm => cm.CodeMirror.getValue()), "Unpublished\n" + pdf);
+    await page.locator("#post_1 .meditor-editmode").click();
+    await page.waitForFunction(() => $("#post_1 > .body").data("editor").editor.editor.editor.get("nativeEditor").status === "ready");
+    assert.equal(await attach.count(), 1);
+    await attach.click();
+    await page.waitForFunction(() => requests.length === 2, null, {timeout: 5000});
+    const clip = link + "b".repeat(32);
+    await page.evaluate(clip => picker.postMessage({type: "result", links: [clip]}), clip);
+    await page.waitForFunction(() => !SharedFiles.attachmentsPending(document));
+    assert.deepEqual(await page.evaluate(() => requests), [["notes.pdf"], []]);
+    assert.equal(await page.evaluate(() => testWrites.length), 0);
+    await saved();
+    const published = await page.evaluate(() => testStore.post[0].body);
+    assert.ok(published.includes(pdf) && published.includes(clip) && published.includes("Unpublished"));
+    assert.equal(await attach.count(), 0);
+    console.log("PASS rich text and Markdown attachments wait for explicit save");
+  }
+
   async function checkLockr() {
     await reset();
     const profile = await page.evaluate(() => EpixAvatar.profileAddress);
@@ -190,6 +241,7 @@ const server = http.createServer((req, res) => {
     console.log("PASS Lockr paste in both editors, reader-local xID pictures and click-only file grants");
   }
   try {
+    await checkAttachmentEditors();
     await checkLockr();
     await page.goto(origin + "index.html");
     await page.waitForFunction(() => window.testReady);

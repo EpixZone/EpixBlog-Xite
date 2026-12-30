@@ -281,6 +281,7 @@
     }
 
     routeUrl(url) {
+      window.SharedFiles?.cancelAttachments?.(document);
       this.log("Routing url:", url);
       var match;
       if (match = url.match(/Post:([0-9]+)/)) {
@@ -1285,6 +1286,7 @@
         site_info = Object.assign({}, previous, site_info);
         site_info.settings = Object.assign({}, previous.settings, site_info.settings);
       }
+      if (previous && previous.auth_address !== site_info.auth_address) window.SharedFiles?.cancelAttachments?.(document);
       this.site_info = site_info;
       this.blogFavicon?.refresh();
       if (previous && (previous.settings?.own !== site_info.settings?.own || previous.privatekey !== site_info.privatekey)) {
@@ -1336,7 +1338,9 @@
     }
   }
 
-  window.SharedFiles?.installPaste(document, ".xid-composer textarea[name=body], .comment-textarea, .comment textarea.editor");
+  const bodyEditors = ".xid-composer textarea[name=body], .comment-textarea, .comment textarea.editor";
+  window.SharedFiles?.installPaste(document, bodyEditors);
+  window.SharedFiles?.installAttachments?.(document, bodyEditors);
   window.Page = new EpixBlog();
 
 })();

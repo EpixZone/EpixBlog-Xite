@@ -131,6 +131,7 @@
     }
 
     submitComment() {
+      if (window.SharedFiles?.attachmentsPending?.($(".comment-new .comment-textarea")[0])) return false;
       var self = this;
       if (this.submitting || !User.requireXid(function() { self.submitComment(); })) {
         return false;
@@ -169,7 +170,10 @@
         if (res === true) {
           self.draftRecord = null;
           const textarea = $(".comment-new .comment-textarea");
-          if (textarea.val() === draft) textarea.val("");
+          if (textarea.val() === draft) {
+            window.SharedFiles?.cancelAttachments?.(textarea[0]);
+            textarea.val("");
+          }
         }
       });
     }
