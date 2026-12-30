@@ -63,6 +63,17 @@ test("delegate links are inert until validated after sanitizing", () => {
   assert.deepEqual(links.map(link => link.href), [portable, "#epix://untrusted"]);
 });
 
+test("delegated password links survive sanitizing without becoming image requests", () => {
+  const link = portable + "&share=v1." + Buffer.alloc(88, 251).toString("base64url");
+  const fragment = "#" + link.replace("&", "&amp;");
+  for (const body of ["[Open](" + link + ")", "![](" + link + ")", "<" + link + ">"]) {
+    const html = Text.renderMarked(body, {byXid: true});
+    assert.ok(html.includes('<a href="' + fragment + '">'));
+    assert.doesNotMatch(html, /<img/);
+  }
+  assert.doesNotMatch(Text.renderMarked("[Broken](" + link.slice(0, -1) + ")", {byXid: true}), /href="#epix:/);
+});
+
 test("CodeMirror converts only the pasted region while respecting Markdown fences", () => {
   function paste(before, after) {
     const editor = {getValue: () => before + "abc" + after, indexFromPos: pos => pos};

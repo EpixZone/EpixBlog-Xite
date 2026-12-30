@@ -3,7 +3,11 @@
   class Renderer extends marked.Renderer {
     link(href, title, text) {
       // Pass validated links through the delegate sanitizer as inert fragments.
-      if (this.options.byXid && window.Text.isLockr(href)) href = "#" + href;
+      if (this.options.byXid) {
+        // Marked escapes ampersands in angle-bracket links before calling us.
+        const link = href.replace(/&amp;/g, "&");
+        if (window.Text.isLockr(link)) href = "#" + link;
+      }
       return super.link(href, title, text);
     }
 
@@ -30,7 +34,7 @@
 
     isLockr(href) {
       const files = window.SharedFiles;
-      return files?.accepts(href);
+      return files?.acceptsLink(href);
     }
 
     mountLockr(body) {
