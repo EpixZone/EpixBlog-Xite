@@ -120,7 +120,11 @@
 
     destroy() {
       this.destroyed = true;
+      const native = this.editor.get("nativeEditor");
       this.editor.destroy();
+      // A queued mouseleave from the attachment toolbar can still ask
+      // AlloyEditor for a selection after this editor has been removed.
+      if (native) native.getSelectionData = () => null;
     }
 
     calcSize(source_width, source_height, target_width, target_height) {

@@ -189,8 +189,8 @@
           if (self.ownerDraft) Object.assign(self.data, self.ownerDraft.profile);
           if (!$(".left").hasClass("editing-object")) {
             $(".left [data-editable='title']").html(self.data.title || "").data("content", self.data.title || "");
-            $(".left [data-editable='description']").html(self.data.description ? Text.renderMarked(self.data.description) : "").data("content", self.data.description || "");
-            $(".left [data-editable='links']").html(self.data.links ? Text.renderMarked(self.data.links) : "").data("content", self.data.links || "");
+            $(".left [data-editable='description']").html(self.data.description ? Text.renderMarked(self.data.description, {profile: true}) : "").data("content", self.data.description || "");
+            $(".left [data-editable='links']").html(self.data.links ? Text.renderMarked(self.data.links, {profile: true}) : "").data("content", self.data.links || "");
           }
         }
         // Re-evaluate against the data that just loaded, so a bar shown
@@ -281,6 +281,7 @@
     }
 
     routeUrl(url) {
+      window.SharedFiles?.cancelAttachments?.(document);
       this.log("Routing url:", url);
       var match;
       if (match = url.match(/Post:([0-9]+)/)) {
@@ -561,7 +562,7 @@
       const target = $(".body", elem);
       if (target.data("content") === post.body && target.data("by-xid") === byXid) return;
       const body = full ? post.body : post.body.split("\n---\n", 1)[0];
-      const rendered = Text.renderMarked(body);
+      const rendered = Text.renderMarked(body, {byXid});
       // Delegates can author Markdown but cannot add scripts, controls or
       // data-editable attributes to an owner's page.
       const html = byXid ? DOMPurify.sanitize(rendered, {
@@ -571,6 +572,7 @@
       }) : rendered;
       target.html(html).data("content", post.body).data("by-xid", byXid);
       this.addImageZoom(elem);
+      Text.mountLockr(target[0]);
     }
 
     setLoadingProgress(percent, label) {
@@ -668,21 +670,27 @@
       if (elem.data("editable-mode") === "simple" || raw) {
         return content;
       } else {
-        return Text.renderMarked(content);
+        return Text.renderMarked(content, {profile: type === "Site"});
       }
+    }
+
+    portableContent(type, elem, content) {
+      if (type === "Site" || elem.data("editable") !== "body" || typeof content !== "string") return content;
+      return window.SharedFiles?.portableText(content) ?? content;
     }
 
     saveContent(elem, content, cb) {
       if (!cb) cb = false;
       if (elem.data("deletable") && content === null) return this.deleteObject(elem, cb);
+      var parts = this.getObject(elem).data("object").split(":");
+      var type = parts[0];
+      var id = parseInt(parts[1]);
+      content = this.portableContent(type, elem, content);
       if (elem.data('editableMode') === "timestamp") {
         elem.data("content", Time.timestamp(content));
       } else {
         elem.data("content", content);
       }
-      var parts = this.getObject(elem).data("object").split(":");
-      var type = parts[0];
-      var id = parseInt(parts[1]);
       if (type === "Post" || type === "Site") {
         this.saveSite(elem, type, id, content, cb);
       } else if (type === "Comment") {
@@ -692,8 +700,9 @@
 
     saveObjectFields(object, changes, cb) {
       var parts = object.data("object").split(":");
-      var values = changes.map(function(change) {
-        return change.elem.data("editable-mode") === "timestamp" ? Time.timestamp(change.content) : change.content;
+      var values = changes.map(change => {
+        if (change.elem.data("editable-mode") === "timestamp") return Time.timestamp(change.content);
+        return this.portableContent(parts[0], change.elem, change.content);
       });
       if (values.some((value) => typeof value === "number" && !Number.isFinite(value))) {
         this.cmd("wrapperNotification", ["error", "Enter a valid publication date."]);
@@ -721,7 +730,7 @@
             var mode = change.elem.data("editable-mode");
             if (mode === "simple") return values[i];
             if (mode === "timestamp") return Time.since(values[i]);
-            return Text.renderMarked(values[i]);
+            return Text.renderMarked(values[i], {profile: parts[0] === "Site"});
           });
           cb(html);
         }, parts[0] === "Post" ? parseInt(parts[1]) : null);
@@ -759,7 +768,7 @@
               } else if (elem.data("editable-mode") === "timestamp") {
                 cb(Time.since(content));
               } else {
-                cb(Text.renderMarked(content));
+                cb(Text.renderMarked(content, {profile: type === "Site"}));
               }
             } else {
               cb(false);
@@ -1277,6 +1286,7 @@
         site_info = Object.assign({}, previous, site_info);
         site_info.settings = Object.assign({}, previous.settings, site_info.settings);
       }
+      if (previous && previous.auth_address !== site_info.auth_address) window.SharedFiles?.cancelAttachments?.(document);
       this.site_info = site_info;
       this.blogFavicon?.refresh();
       if (previous && (previous.settings?.own !== site_info.settings?.own || previous.privatekey !== site_info.privatekey)) {
@@ -1328,6 +1338,9 @@
     }
   }
 
+  const bodyEditors = ".xid-composer textarea[name=body], .comment-textarea, .comment textarea.editor";
+  window.SharedFiles?.installPaste(document, bodyEditors);
+  window.SharedFiles?.installAttachments?.(document, bodyEditors);
   window.Page = new EpixBlog();
 
 })();
