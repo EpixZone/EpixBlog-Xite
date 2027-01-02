@@ -4,43 +4,8 @@ CKEDITOR.document.appendStyleSheet = function(e) { return e };  // We load edito
 AlloyEditor.Strings = {"alignCenter":"Center","alignJustify":"Justify","alignLeft":"Left","alignRight":"Right","bold":"Bold","bulletedlist":"Insert/Remove Bulleted List","cancel":"Cancel","horizontalrule":"Insert Horizontal Line","italic":"Italic","numberedlist":"Insert/Remove Numbered List","quote":"Block Quote","removeformat":"Remove Format","strike":"Strikethrough","subscript":"Subscript","superscript":"Superscript","underline":"Underline","formatted":"Formatted","h1":"Heading 1","h2":"Heading 2","normal":"Normal","blockStyles":"Block Styles","inlineStyles":"Inline Styles","objectStyles":"Object Styles","styles":"Styles","cell":"Cell","cellDelete":"Delete Cells","cellInsertAfter":"Insert Cell After","cellInsertBefore":"Insert Cell Before","cellMerge":"Merge Cells","cellMergeDown":"Merge Down","cellMergeRight":"Merge Right","cellSplitHorizontal":"Split Cell Horizontally","cellSplitVertical":"Split Cell Vertically","column":"Column","columnDelete":"Delete Columns","columnInsertAfter":"Insert Column After","columnInsertBefore":"Insert Column Before","deleteTable":"Delete Table","row":"Row","rowDelete":"Delete Rows","rowInsertAfter":"Insert Row After","rowInsertBefore":"Insert Row Before","add":"Add","ariaUpdateNoToolbar":"No toolbars are available","ariaUpdateOneToolbar":"{toolbars} toolbar is available. Press ALT+F10 to focus.","ariaUpdateManyToolbars":"{toolbars} toolbars are available. Press ALT+F10 to focus.","camera":"Insert Image from Camera","cite":"Cite","code":"Code","clearInput":"Clear Input Field","confirm":"Confirm","editLink":"Type or paste link here","image":"Insert Image","link":"Link","removeLink":"Remove link","table":"Insert Table","twitter":"Twitter","headers":"Headers","headersBoth":"Both","headersColumn":"First column","headersNone":"None","headersRow":"First Row","linkTargetBlank":"_blank (new tab)","linkTargetDefault":"default","linkTargetParent":"_parent","linkTargetSelf":"_self (same tab)","linkTargetTop":"_top","cameraDisabled":"The browser does not support this action, or it is available on https only (Chrome).","indent":"Increase Indent","outdent":"Decrease Indent","deleteEmbed":"Delete embed","columns":"Cols","rows":"Rows"};
 AlloyEditor._langResourceRequested = true;  // We include en.js
 
-// Inline code button
-React = AlloyEditor.React;
-var ButtonInlineCode = React.createClass({
-    displayName: 'ButtonInlineCode',
-    mixins: [AlloyEditor.ButtonStyle, AlloyEditor.ButtonStateClasses, AlloyEditor.ButtonActionStyle],
-    propTypes: {
-        editor: React.PropTypes.object.isRequired,
-        label: React.PropTypes.string,
-        tabIndex: React.PropTypes.number
-    },
-
-    statics: {
-        key: 'inlinecode'
-    },
-
-    getDefaultProps: function getDefaultProps() {
-        return {
-            style: {
-                element: 'code'
-            }
-        };
-    },
-
-    render: function render() {
-        var cssClass = 'ae-button ' + this.getStateClasses();
-
-        return React.createElement(
-            'button',
-            { 'aria-label': AlloyEditor.Strings.code, 'aria-pressed': cssClass.indexOf('pressed') !== -1, className: cssClass, 'data-type': 'button-code', onClick: this.applyStyle, tabIndex: this.props.tabIndex, title: AlloyEditor.Strings.code },
-            React.createElement('span', { className: 'ae-icon-code' })
-        );
-    }
-});
-
-AlloyEditor.Buttons[ButtonInlineCode.key] = AlloyEditor.ButtonInlineCode = ButtonInlineCode;
-
-
+// Heading button in the insert menu
+var React = AlloyEditor.React;
 var ButtonH3 = React.createClass({
     displayName: 'ButtonH3',
     mixins: [AlloyEditor.ButtonStyle, AlloyEditor.ButtonStateClasses, AlloyEditor.ButtonActionStyle],
@@ -76,20 +41,6 @@ var ButtonH3 = React.createClass({
 AlloyEditor.Buttons[ButtonH3.key] = AlloyEditor.ButtonH3 = ButtonH3;
 
 
-selections = AlloyEditor.Selections
-selections.unshift({
-    name: 'text',
-    buttons: ['bold', 'italic', 'strike', 'inlinecode', 'link'],
-    test: AlloyEditor.SelectionTest.text
-})
-// Remove Image toolbar
-AlloyEditor.Core.ATTRS.toolbars.value.styles.selections.forEach(
-    function(selection, i, selections) {
-        if (selection.name == "image") selections.splice(i, 1)
-    }
-)
-
-
 // Other settings
 CKEDITOR.config.language = "en"
 CKEDITOR.config.title = ""
@@ -109,7 +60,10 @@ AlloyEditor.Core.ATTRS.toolbars.value = {
         tabIndex: 2
     },
     styles: {
-        selections: selections,
+        // Meditor already offers text formatting. A floating copy overlaps
+        // those controls when the first line is selected.
+        selections: AlloyEditor.Selections.filter(selection =>
+            selection.name !== "text" && selection.name !== "image"),
         tabIndex: 1
     }
 }
