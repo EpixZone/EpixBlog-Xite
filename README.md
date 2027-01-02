@@ -140,9 +140,17 @@ Owners can open **Tab icon (favicon)** in the same sidebar to use the current bl
 - **File:** `data/epixblog.db`
 - **Tables:** `post`, `xid_post`, `archived_post`, `comment`, `comment_record`, `archived_comment`, `comment_vote`, `post_vote`
 
+## Prepare the editor for publication
+
+Run `node alloy-editor/build.cjs` from the repository root after checkout and
+after changing any editor script. It creates `alloy-editor/all.js`, the file
+the blog loads when you start editing. Git ignores this generated file.
+Include it when signing and publishing the blog. The command only builds
+the editor and leaves your content and signatures untouched.
+
 ## Tech Stack
 
-- Vanilla ES6 JavaScript (no build step)
+- Vanilla ES6 JavaScript
 - jQuery + Alloy Editor
 - EpixFrame WebSocket bridge
 - marked.js + highlight.js
