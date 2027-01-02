@@ -8,6 +8,11 @@ const path = require("node:path");
 const { chromium } = require(process.env.EPIX_BROWSER_TEST_TOOLS
   ? path.join(process.env.EPIX_BROWSER_TEST_TOOLS, "playwright") : "playwright");
 const root = path.resolve(__dirname, "..");
+const editorScript = require("../alloy-editor/build.cjs")();
+const bundle = path.join(root, "alloy-editor/all.js");
+if (fs.existsSync(bundle)) {
+  assert.ok(fs.readFileSync(bundle, "utf8") === editorScript, "Run node alloy-editor/build.cjs to refresh the editor");
+}
 const fixture = `
 window.testStore = {
   title: "Test blog", description: "A short description", links: "[Example](https://example.com)",
@@ -68,8 +73,7 @@ const server = http.createServer((req, res) => {
   try {
     let content;
     if (name === "alloy-editor/all.js") {
-      content = fs.readdirSync(path.join(root, "alloy-editor")).filter(f => f.endsWith(".js") && f !== "all.js")
-        .sort().map(f => fs.readFileSync(path.join(root, "alloy-editor", f), "utf8")).join("\n;\n");
+      content = editorScript;
     } else {
       content = fs.readFileSync(path.join(root, name));
     }
