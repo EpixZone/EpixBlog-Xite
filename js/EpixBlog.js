@@ -6,10 +6,10 @@
   // legacy post, claim its comments or change its permalink.
   const postingXid = "SELECT value FROM keyvalue JOIN json USING (json_id) WHERE directory = 'users' AND file_name = 'content.json' AND key = 'posting_xid'";
   const ownerRules = "j.directory = 'users' AND j.file_name = 'content.json'";
-  const visiblePosts = "(SELECT post.*, NULL AS posting_xid FROM post UNION ALL " +
-    "SELECT a.* FROM archived_post AS a JOIN json AS j USING (json_id) WHERE " + ownerRules + " " +
+  const visiblePosts = "(SELECT post.*, NULL AS posting_xid, 0 AS live_xid FROM post UNION ALL " +
+    "SELECT a.*, 0 AS live_xid FROM archived_post AS a JOIN json AS j USING (json_id) WHERE " + ownerRules + " " +
     "AND NOT EXISTS (SELECT 1 FROM post WHERE post.post_id = a.post_id) UNION ALL " +
-    "SELECT p.*, substr(j.directory, 7) AS posting_xid FROM xid_post AS p JOIN json AS j USING (json_id) " +
+    "SELECT p.*, substr(j.directory, 7) AS posting_xid, 1 AS live_xid FROM xid_post AS p JOIN json AS j USING (json_id) " +
     "WHERE j.file_name = 'posts.json' AND j.directory = 'users/' || (" + postingXid + ") " +
     "AND p.post_id BETWEEN 1 AND 9007199254740991 AND p.title IS NOT NULL AND p.body IS NOT NULL " +
     "AND NOT EXISTS (SELECT 1 FROM post WHERE post.post_id = p.post_id) " +
@@ -35,6 +35,12 @@
   class EpixBlog extends EpixFrame {
     get visibleComments() {
       return visibleComments;
+    }
+
+    async currentXidPost(post_id) {
+      const rows = await this.cmd("dbQuery", ["SELECT post.* FROM " + visiblePosts +
+        " WHERE post_id = :post_id AND live_xid = 1", {post_id}]);
+      return rows?.[0];
     }
 
     async postingHistory(name, declared) {
@@ -522,12 +528,14 @@
       elem.toggleClass("xid-post", byXid);
       elem.children(".editable-edit").toggle(!byXid && this.canEditBlog());
       $(".posting-xid", elem).text(post.posting_xid || "").prop("hidden", !byXid);
+      this.authors.setPostActions(elem[0], post);
       const title = $(".title .editable", elem);
       if (byXid) title.text(post.title);
       else title.html(post.title);
       title.attr("href", "?Post:" + post.post_id + ":" + title_hash).data("content", post.title);
       var date_published = Time.since(post.date_published || (+(new Date)) / 1000);
-      post.body = post.body.replace(/^\* \* \*/m, "---");
+      // Normalize the preview separator without changing the Markdown in the editor.
+      post = {...post, body: post.body.replace(/^\* \* \*/m, "---")};
       $(".more", elem).css("display", "none");
       if (post.body.match(/^---/m)) {
         date_published += " &middot; " + Time.readtime(post.body);
@@ -1001,30 +1009,48 @@
       if (result !== "ok") throw new Error("Could not publish the blog's user rules.");
     }
 
-    async saveRecord(collection, record, cb) {
+    // Return a publication step bound to the signer. A failed publish can
+    // then be retried even if a local tombstone has hidden the original.
+    async writeRecord(collection, record) {
       const info = this.site_info;
+      const {address, auth_address} = info;
       const recordPath = this.recordPath(collection);
       const contentPath = this.recordContentPath();
-      let saved = false;
-      try {
-        await this.ensureCloneUserRules(info);
-        if (this.recordPath(collection) !== recordPath || this.site_info.auth_address !== info.auth_address) {
-          throw new Error("The selected identity changed. Please try again.");
-        }
-        const signed = await this.cmd("recordSign", collection === "posts.json" ? [record, recordPath] : [record]);
-        if (this.site_info.auth_address !== info.auth_address || this.recordPath(collection) !== recordPath ||
-            (collection === "posts.json" && (!this.authors.canPost() || signed?.author !== info.auth_address))) {
+      const post = collection === "posts.json";
+      const checkIdentity = () => {
+        if (this.site_info.auth_address !== auth_address || this.site_info.address !== address ||
+            this.recordPath(collection) !== recordPath ||
+            (post && !this.authors.canPost())) {
           throw new Error("Posting access or the selected identity changed. Please try again.");
         }
-        if (!signed?.sign) throw new Error("Could not sign the record with the selected identity.");
-        const container = {record_format: "epix-orset-1", post: [signed]};
-        const written = await this.cmd("fileWrite", [recordPath, Text.jsonEncode(container)]);
-        if (written !== "ok") throw new Error("Could not write the signed record.");
-        if (this.site_info.auth_address !== info.auth_address || this.recordContentPath() !== contentPath) {
-          throw new Error("The selected identity changed. Please try again.");
-        }
+      };
+      await this.ensureCloneUserRules(info);
+      checkIdentity();
+      const signed = await this.cmd("recordSign", post ? [record, recordPath] : [record]);
+      checkIdentity();
+      if (!signed?.sign || (post && signed.author !== auth_address)) {
+        throw new Error("Could not sign the record with the selected identity.");
+      }
+      const context = (info.content?.address || address) + "/" + recordPath;
+      if (post && record.post_id != null && (signed.xid_edit_of !== record.xid_edit_of ||
+          signed.ctx !== context || Object.keys(record).some(key => signed[key] !== record[key]))) {
+        throw new Error("The signed edit did not match the post. Update EpixNet and try again.");
+      }
+      const container = {record_format: "epix-orset-1", post: [signed]};
+      const written = await this.cmd("fileWrite", [recordPath, Text.jsonEncode(container)]);
+      if (written !== "ok") throw new Error("Could not write the signed record.");
+      return async () => {
+        checkIdentity();
         const published = await this.cmd("sitePublish", {inner_path: contentPath});
         if (published !== "ok") throw new Error("Could not sign and publish the changes.");
+      };
+    }
+
+    async saveRecord(collection, record, cb) {
+      let saved = false;
+      try {
+        const publish = await this.writeRecord(collection, record);
+        await publish();
         saved = true;
       } catch (error) {
         this.log("saveRecord", collection, error);
@@ -1293,7 +1319,7 @@
         const canEdit = this.canEditBlog();
         if (!canEdit) this.acceptOwnerDraft(this.ownerDraft);
         $(".posts .button.new").css("display", canEdit ? "inline-block" : "none");
-        $(".left > .editable-edit, .post > .editable-edit").css("display", canEdit ? "" : "none");
+        $(".left > .editable-edit, .post:not(.xid-post) > .editable-edit").css("display", canEdit ? "" : "none");
         this.checkPublishbar();
       }
       this.authors?.refresh();

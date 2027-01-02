@@ -16,7 +16,8 @@ const encodeFile = value => Buffer.from(value).toString("base64");
 function element() {
   const children = new Map();
   return {
-    hidden: true, disabled: false, reset() {},
+    hidden: true, disabled: false, reset() {}, scrollIntoView() {},
+    querySelectorAll() { return []; },
     querySelector(selector) {
       if (!children.has(selector)) children.set(selector, element());
       return children.get(selector);
@@ -45,15 +46,17 @@ function fixture(owner = false) {
   page.authors = new window.BlogAuthors(page);
   const authors = page.authors;
   authors.form.elements = {title: {value: "Hello", focus() {}}, body: {value: "A post"}};
-  page.reloadPosts = () => { page.data.posting_xid = JSON.parse(store.raw).posting_xid; };
-  page.pageMain = () => { store.rendered = true; };
+  page.reloadPosts = () => {
+    store.rendered = true;
+    if (owner) page.data.posting_xid = JSON.parse(store.raw).posting_xid;
+  };
   // These tests execute the first SQL read of each view against SQLite.
   page.watchDbQuery = (query, params) => {
     page.cmd("dbQuery", [query, params]);
     return {unsubscribe() {}};
   };
-  store.query = sql => {
-    if (store.db) return store.db.prepare(sql).all();
+  store.query = (sql, params) => {
+    if (store.db) return store.db.prepare(sql).all(params || {});
     return sql.startsWith("SELECT access.value") ? [{value: page.data.posting_xid}] : [];
   };
   store.read = params => params[0] === rulesPath ? store.raw : store.child;
@@ -68,14 +71,15 @@ function fixture(owner = false) {
     calls.push([command, structuredClone(params)]);
     if (command === "siteUpdate") return store.update(params);
     if (command === "fileGet") return store.read(params);
-    if (command === "dbQuery") return store.query(params[0]);
+    if (command === "dbQuery") return store.query(...params);
     if (command === "xidResolve") return {name: params[0].split(".")[0], tld: "epix"};
     if (command === "wrapperConfirm") return store.confirm;
     if (command === "fileRules") return store.allowed ? {merge_files: {"posts.json": {class: "epix-orset-1"}}} : {};
     if (command === "fileWrite") store.raw = Buffer.from(params[1], "base64").toString();
     if (command === "recordSign") {
       if (store.switchDevice) page.site_info = {...page.site_info, auth_address: "device2"};
-      return {...params[0], author: page.site_info.auth_address, sign: "signed", post_id: 42};
+      return {post_id: 42, ...params[0], author: page.site_info.auth_address, sign: "signed",
+        ctx: page.site_info.address + "/" + params[1]};
     }
     if (command === "sitePublish" && store.fail) throw new Error("signing unavailable");
     return "ok";
@@ -193,6 +197,158 @@ function blogDb(t) {
   }
   return db;
 }
+
+const postsPath = "data/users/alice.epix/posts.json";
+
+async function editableBlog(t) {
+  const state = fixture();
+  const {page, store} = state;
+  const db = store.db = blogDb(t);
+  db.exec(`
+    INSERT INTO json VALUES (1, '', 'data.json'), (2, 'users', 'content.json'), (3, 'users/alice.epix', 'posts.json');
+    INSERT INTO keyvalue VALUES (2, 'posting_xid', 'alice.epix');
+    INSERT INTO xid_post VALUES (42, 'Hello', 'A post', 15, 3);
+    INSERT INTO comment VALUES (5, 42, 'A reply', 16, 3);
+    INSERT INTO post_vote VALUES (42, 1, 3);
+  `);
+  const post = await page.currentXidPost(42);
+  const original = {post_id:42, title:post.title, body:post.body, date_published:15, date_added:12,
+    author:"device1", nonce:"a".repeat(32), clock:100, sign:"creator", ctx:"blog/" + postsPath};
+  const records = [original];
+  store.read = ({inner_path}) => inner_path === postsPath ?
+    JSON.stringify({record_format:"epix-orset-1", post:records}) : null;
+  page.server_info = {xid_record_edits:true};
+  return {...state, db, post, original, records};
+}
+
+test("editing waits for Lockr attachments and signs the portable link", async t => {
+  const {authors, post, calls} = await editableBlog(t);
+  const portable = "epix://example/?file=abc";
+  let pending = true;
+  window.SharedFiles = {
+    attachmentsPending: form => form === authors.form && pending,
+    portableText: draft => draft.replace("local-link", portable),
+  };
+  t.after(() => { delete window.SharedFiles; });
+  authors.compose(post);
+  authors.form.elements.body.value = "See local-link";
+  await authors.submit();
+  assert.equal(authors.form.hidden, false);
+  assert.ok(!calls.some(([cmd]) => cmd === "recordSign"));
+  pending = false;
+  await authors.submit();
+  assert.equal(authors.form.hidden, true);
+  assert.equal(calls.find(([cmd]) => cmd === "recordSign")[1][0].body, "See " + portable);
+});
+
+test("an edit keeps the permalink, votes and replies and supersedes the latest linked version", async t => {
+  for (const device of ["device1", "device2"]) {
+    const {authors, page, original, post, records, calls, db, store} = await editableBlog(t);
+    records.unshift({...original, sign:"linked", xid_edit_of:original.sign, author:"device2", clock:200});
+    records.push({...original, post_id:43, clock:300});
+    page.site_info.auth_address = device;
+    authors.compose(post);
+    authors.form.elements.title.value = "Revised";
+    authors.form.elements.body.value = "More **text**";
+    await authors.submit();
+    assert.equal(authors.form.hidden, true);
+    const [draft, path] = calls.find(([cmd]) => cmd === "recordSign")[1];
+    assert.equal(path, postsPath);
+    assert.ok(draft.clock > 200);
+    const link = device === "device1" ? {} : {xid_edit_of:"creator"};
+    assert.deepEqual(draft, {post_id:42, nonce:original.nonce, date_added:12, date_published:15,
+      supersedes:200, clock:draft.clock, deleted:false, title:"Revised", body:"More **text**", ...link});
+    assert.equal(calls.at(-2)[1][0], postsPath);
+    assert.deepEqual(calls.at(-1), ["sitePublish", {inner_path:"data/users/alice.epix/content.json"}]);
+    const {post:[signed]} = JSON.parse(store.raw);
+    assert.equal(signed.author, device);
+    db.prepare("UPDATE xid_post SET title=?, body=? WHERE post_id=?").run(signed.title, signed.body, signed.post_id);
+    assert.equal(db.prepare(schema.feeds.Comments).get().title, "Revised");
+    assert.equal(db.prepare(schema.feeds.Posts).get().url, "?Post:42");
+    assert.equal(db.prepare("SELECT COUNT(*) FROM post_vote JOIN xid_post USING(post_id)").get()["COUNT(*)"], 1);
+  }
+});
+
+test("a confirmed linked deletion retries publication without signing a second tombstone", async t => {
+  const {authors, page, post, calls, db, store, original} = await editableBlog(t);
+  page.site_info.auth_address = "device2";
+  store.fail = true;
+  await authors.removePost(post);
+  const {post:[tombstone]} = JSON.parse(store.raw);
+  assert.equal(tombstone.deleted, true);
+  assert.equal(tombstone.post_id, 42);
+  assert.equal(tombstone.xid_edit_of, original.sign);
+  assert.equal(tombstone.body, "");
+  assert.ok(!("title" in tombstone));
+  assert.equal(authors.form.hidden, false);
+  db.exec("DELETE FROM xid_post");
+  store.fail = false;
+  await authors.submit();
+  assert.equal(authors.form.hidden, true);
+  assert.equal(calls.filter(([cmd]) => cmd === "fileWrite").length, 1);
+  assert.equal(calls.filter(([cmd]) => cmd === "sitePublish").length, 2);
+});
+
+test("an identity change during a write defers publication until the signer reconnects", async t => {
+  const {authors, page, post, calls} = await editableBlog(t);
+  const send = page.cmd;
+  page.cmd = async (cmd, params) => {
+    const result = await send(cmd, params);
+    if (cmd === "fileWrite") page.site_info = {...page.site_info, auth_address:"device2"};
+    return result;
+  };
+  authors.compose(post);
+  authors.form.elements.title.value = "Changed";
+  await authors.submit();
+  await authors.submit();
+  assert.ok(!calls.some(([cmd]) => cmd === "sitePublish"));
+  page.site_info.auth_address = "device1";
+  await authors.submit();
+  assert.equal(calls.filter(([cmd]) => cmd === "recordSign").length, 1);
+  assert.equal(calls.at(-1)[0], "sitePublish");
+});
+
+test("a linked signature must retain the post ID, original signature and file context", async t => {
+  for (const change of [{post_id:99}, {xid_edit_of:undefined}, {ctx:"other/" + postsPath}]) {
+    const {authors, page, post, calls} = await editableBlog(t);
+    page.site_info.auth_address = "device2";
+    const send = page.cmd;
+    page.cmd = async (cmd, params) => {
+      const result = await send(cmd, params);
+      return cmd === "recordSign" ? {...result, ...change} : result;
+    };
+    await authors.removePost(post);
+    assert.equal(calls.at(-1)[0], "recordSign");
+    assert.equal(authors.form.hidden, false);
+  }
+});
+
+test("stale, archived or unverifiable posts cannot be overwritten", async t => {
+  const changes = [
+    ({store}) => { store.allowed = false; },
+    ({db}) => db.exec("DELETE FROM keyvalue"),
+    ({db}) => db.exec("UPDATE xid_post SET title='Someone edited it'"),
+    ({db}) => db.exec("INSERT INTO archived_post VALUES (42,'Hello','A post',15,2,'alice.epix')"),
+    ({db}) => db.exec("INSERT INTO post VALUES (42,'Owner','Body',20,1)"),
+    ({records}) => { records.length = 0; },
+    ({original}) => { original.deleted = true; },
+    ({original}) => { original.author = "device2"; original.xid_edit_of = "missing"; },
+    ({original, records}) => records.push({...original, author:"other", sign:"other"}),
+    ({page, original}) => { original.author = "device2"; page.server_info = {}; },
+    ({store}) => { store.switchDevice = true; }
+  ];
+  for (const change of changes) {
+    const state = await editableBlog(t);
+    const {authors, calls, post} = state;
+    authors.compose(post);
+    authors.form.elements.title.value = "Unsaved draft";
+    change(state);
+    await authors.submit();
+    assert.equal(authors.form.hidden, false);
+    assert.equal(authors.form.elements.title.value, "Unsaved draft");
+    assert.ok(!calls.some(([cmd]) => cmd === "fileWrite" || cmd === "sitePublish"), change.toString());
+  }
+});
 
 test("lists, permalinks and feeds filter by the signed directory and give legacy IDs precedence", t => {
   const db = blogDb(t);

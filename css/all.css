@@ -371,6 +371,8 @@ input.text:focus, textarea:focus { border-color: var(--epix-focus); outline: non
 .posts .new-xid-post, .xid-composer { order: -1; margin-bottom: 24px; align-self: center; max-width: 100%; overflow-wrap: anywhere }
 .posts .new-xid-post[hidden], .xid-composer[hidden] { display: none }
 .xid-composer { width: 100% }
+.xid-actions { margin-left: auto }
+.xid-actions .button { padding-inline: 12px; min-height: 44px }
 .xid-composer fieldset { margin: 0; min-width: 0; border: 1px solid var(--epix-border); border-radius: 8px }
 .xid-composer label, .xid-composer output, .blog-author-controls label { display: block; width: 100%; margin: 8px 0 }
 .xid-composer input, .xid-composer textarea, .blog-author-controls input {

@@ -128,21 +128,28 @@
 <div class="right">
 
 
+ <form class="xid-composer" hidden>
+  <fieldset>
+   <legend>New post</legend>
+   <label>Title <input name="title" required maxlength="200"></label>
+   <label>Post (Markdown) <textarea name="body" required rows="9"></textarea></label>
+   <output></output>
+   <button type="submit" class="button button-submit submit-post">Sign and publish</button>
+   <button type="button" class="button button-outline cancel-post">Cancel</button>
+  </fieldset>
+ </form>
+
+ <template id="xid-actions">
+  <span class="xid-actions">
+   <button type="button" class="button button-outline edit-post">Edit</button>
+   <button type="button" class="button button-delete delete-post">Delete</button>
+  </span>
+ </template>
+
  <!-- Post listing -->
  <div class="posts">
   <a href="#New+Post" class="button button-outline new">Add new post</a>
-
   <button type="button" class="button new-xid-post" hidden></button>
-  <form class="xid-composer" hidden>
-   <fieldset>
-    <legend>New post</legend>
-    <label>Title <input name="title" required maxlength="200"></label>
-    <label>Post (Markdown) <textarea name="body" required rows="9"></textarea></label>
-    <output></output>
-    <button type="submit" class="button button-submit submit-post">Sign and publish</button>
-    <button type="button" class="button button-outline cancel-post">Cancel</button>
-   </fieldset>
-  </form>
 
   <!-- Template: post -->
   <div class="post template" data-object="Post:23" data-deletable="True">

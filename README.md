@@ -45,11 +45,14 @@ epix18l0gy59ka9ka89wm9mwsspfmkcv9tvf7g0cs6f/
 
 1. As the blog owner, open **Posting access** in the sidebar or mobile menu. Enter a registered xID such as `alice.epix`, choose **Allow posting**, and confirm to sign and publish the updated rules.
 2. On each device, connect an identity linked to that xID. On the home page choose **Post as alice.epix**, enter the title and Markdown body, and choose **Sign and publish**. Each device uses its own identity key. Keep the blog private key on the owner device.
-3. Choose **Remove access** or authorize a different xID. After you confirm, EpixBlog automatically syncs posts and comments before changing access. The former author can still comment but cannot publish new posts. Existing posts keep their bylines, links and comment threads.
+3. On the home page or the post itself, choose **Edit** to change the title and Markdown, then **Sign and publish**. The post keeps its link, publication date, comments and votes. Choose **Delete** and confirm to remove it from the blog. Signed history remains on the network.
+4. As the owner, choose **Remove access** or authorize a different xID. After you confirm, EpixBlog automatically syncs posts and comments before changing access. The former author can still comment. Archived posts keep their bylines, links and comment threads and stay read-only even if the same xID regains access.
 
 If the blog is paused, the sync fails, or EpixBlog receives no confirmation within two minutes, posting access stays unchanged. Retry the same action to start a fresh sync.
 
-The owner can authorize one xID at a time. The grant lives in the signed `data/users/content.json` include and permits a `posts.json` merge file in just that xID's directory. The node merges independently signed posts from linked devices. The owner keeps the original **Add new post** and editing controls for `data/data.json`. The xID composer creates new posts only.
+The owner can authorize one xID at a time. The grant lives in the signed `data/users/content.json` include and permits a `posts.json` merge file in just that xID's directory. The owner keeps the original **Add new post** and editing controls for `data/data.json`.
+
+Editing or deleting from another linked device requires a node with `serverInfo.xid_record_edits` enabled. Both devices must still be linked to the xID. The new signature references the creator's signature, publicly linking the two devices. On older nodes, use the original device.
 
 When access changes, the owner signs a snapshot of the outgoing author's synced posts and comments in the same update that removes posting permission. New readers can see this history even if the node rejects the former author's old manifest. A later edit or deletion takes precedence over the saved copy of that comment. The snapshot cannot include entries the owner has never received. If a declared file is missing from the index or the rules would exceed the transfer limit, the change stops before writing.
 
