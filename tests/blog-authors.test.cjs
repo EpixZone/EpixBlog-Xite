@@ -221,6 +221,26 @@ async function editableBlog(t) {
   return {...state, db, post, original, records};
 }
 
+test("editing waits for Lockr attachments and signs the portable link", async t => {
+  const {authors, post, calls} = await editableBlog(t);
+  const portable = "epix://example/?file=abc";
+  let pending = true;
+  window.SharedFiles = {
+    attachmentsPending: form => form === authors.form && pending,
+    portableText: draft => draft.replace("local-link", portable),
+  };
+  t.after(() => { delete window.SharedFiles; });
+  authors.compose(post);
+  authors.form.elements.body.value = "See local-link";
+  await authors.submit();
+  assert.equal(authors.form.hidden, false);
+  assert.ok(!calls.some(([cmd]) => cmd === "recordSign"));
+  pending = false;
+  await authors.submit();
+  assert.equal(authors.form.hidden, true);
+  assert.equal(calls.find(([cmd]) => cmd === "recordSign")[1][0].body, "See " + portable);
+});
+
 test("an edit keeps the permalink, votes and replies and supersedes the latest linked version", async t => {
   for (const device of ["device1", "device2"]) {
     const {authors, page, original, post, records, calls, db, store} = await editableBlog(t);

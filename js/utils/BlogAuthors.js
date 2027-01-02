@@ -350,6 +350,7 @@
     }
 
     close() {
+      window.SharedFiles?.cancelAttachments?.(this.form);
       this.form.reset();
       this.form.querySelector("output").textContent = "";
       this.form.hidden = true;
@@ -415,9 +416,11 @@
 
     async submit() {
       if (this.busy || this.form.hidden || !this.matchesAuthor()) return;
+      if (window.SharedFiles?.attachmentsPending?.(this.form)) return;
       const fields = this.form.elements;
       const title = fields.title.value.trim();
-      const body = fields.body.value.trim();
+      const draft = fields.body.value;
+      const body = (window.SharedFiles?.portableText(draft) ?? draft).trim();
       const status = this.form.querySelector("output");
       if (!this.deleting && (!title || !body)) {
         status.textContent = "Enter a title and a post.";

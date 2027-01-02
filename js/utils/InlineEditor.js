@@ -111,6 +111,7 @@
     }
 
     stopEdit() {
+      window.SharedFiles?.cancelAttachments?.(this.object[0]);
       this.fields.forEach((field) => {
         if (field.editor) field.editor.remove();
         field.editor = null;
@@ -135,7 +136,7 @@
     }
 
     saveEdit() {
-      if (this.saving) return false;
+      if (this.saving || window.SharedFiles?.attachmentsPending?.(this.object[0])) return false;
       var changes = this.fields.filter((field) => field.editor && field.editor.val() !== field.raw_before)
         .map((field) => ({field: field, elem: field.elem, content: field.editor.val()}));
       if (!changes.length) {
@@ -151,7 +152,10 @@
         $(".editbar .save").removeClass("loading");
         if (results === false) return;
         this.stopEdit();
-        changes.forEach((change, i) => change.elem.html(results[i]));
+        changes.forEach((change, i) => {
+          change.elem.html(results[i]);
+          if (change.elem.data("editable") === "body") Text.mountLockr(change.elem[0]);
+        });
         this.object.find("pre code").each(function(i, block) { hljs.highlightBlock(block); });
         Page.addImageZoom(this.object);
         Page.cleanupImages();
@@ -194,7 +198,11 @@
     cancelEdit() {
       if (this.saving) return false;
       this.stopEdit();
-      this.fields.forEach((field) => field.elem.html(field.content_before).data("content", field.data_before));
+      // Editors work on copies. Keep the hidden body and its viewer event handlers intact.
+      this.fields.forEach((field) => {
+        if (field.elem.data("editable") !== "body") field.elem.html(field.content_before);
+        field.elem.data("content", field.data_before);
+      });
       this.object.find("pre code").each(function(i, block) { hljs.highlightBlock(block); });
       Page.addImageZoom(this.object);
       Page.cleanupImages();

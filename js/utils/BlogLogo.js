@@ -8,6 +8,7 @@
 
   function cacheableAvatar(source) {
     if (typeof source !== "string" || !source || source.length > 2048) return false;
+    if (window.EpixAvatar?.isProfilePicture?.(source)) return true;
     try {
       const url = new URL(source);
       return /^https?:$/.test(url.protocol) && !url.username && !url.password;

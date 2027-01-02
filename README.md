@@ -64,6 +64,76 @@ The blog uses EpixFrame’s `watchDbQuery` to keep posts, replies, recent commen
 
 A blog using the template logo shows its domain's xID avatar when the signed domain points back to the blog. Owners can open **Blog logo** in the sidebar (under the menu on mobile) to choose their own xID avatar or upload an image. Use **Sign & Publish new content** to share the logo with readers. **Use blog default** restores the original behavior.
 
+When an xID profile uses the public xID Lockr, a visible badge, comment
+or blog logo requests just that picture through EpixNet. The node verifies
+the signed file and its revision before showing it. Other Lockr files stay
+outside this permission. Existing web avatars keep their usual display path.
+
+## Share files and films
+
+Choose **Attach from Lockr** in the editor to select existing files. You
+can also drop files or paste a screenshot into the draft. Choose the
+destination in Lockr and review the file permissions before uploading.
+When the links appear, review the draft before publishing the post or comment.
+Cancel a pending attachment to keep editing without it.
+
+Thumbnail creation is off by default. In **Review attachments**, check
+**Create thumbnails for these images and videos** for this batch only.
+For a shared public file, choose **…** then **Show thumbnail** to view
+the small image or video poster. Unlock private thumbnails in Lockr.
+
+Paste a copied xID picture or Lockr file address into a post or comment.
+The rich text and Markdown editors convert recognized links to `epix://`.
+Delegated authors can share links the same way.
+
+The reader uses their own EpixNet port. Signed xID pictures load on demand
+and stay pinned to the copied revision. Code examples and other URLs keep
+their original text.
+
+For other Lockr files, **Show** requests read permission for the source
+Lockr. After approval, the viewer checks the manifest, catalog and selected
+public file. It supports images, audio, video and PDFs. Use **Open in Lockr**
+for encrypted files. Keep password links private and send the password
+separately.
+
+Paste a DeFlix film link (`epix://<address>/?Watch/<id>`) or a signed
+media link from another Xite (`epix://<address>/<path>?sha512=<digest>`).
+You can also paste the local URL from your browser. Choose **Show** and
+approve the source Xite to start streaming. For a film link,
+**Open source Xite** takes you to the original film page.
+
+The [EpixFiles viewer](https://github.com/EpixZone/epixframe) reopens
+visible previews when the read grant, file and any required viewer are
+already on the node. Missing files stay behind **Show**. Reopening never
+downloads missing content or asks for access. Only the configured xID
+photo slot can load without a grant.
+See `js/utils/SharedFiles.js` for the integration.
+
+Choose **Show** for images, audio, video and PDFs. **Download** saves a ZIP
+through the browser. For a Lockr ID, a filename in the Markdown link title
+can suggest an icon before access is granted. The signed catalog determines
+the file type. Opening the page never saves an archive.
+
+Choose **…** then **Open source lockr** to open that file in the owner's
+Lockr. A personal Lockr is an independent clone of the template. Only the
+owner sees file management controls. For ordinary signed paths and user
+slots, **Open source Xite** opens the publishing Xite.
+
+**×** closes the preview. For optional downloads, EpixNet asks before
+removing the local copy. Dismiss the prompt to keep it. Leaving the page
+keeps your downloads.
+
+Select the signal bars on an audio or video player to see downloaded
+chunks, buffering, speed and peer details.
+
+Include `js/lib/epix-files.js`, `js/utils/SharedFiles.js` and
+`lockr-worker.js` when signing a release. Keep the worker local so it
+can serve ranges from this Xite. Only PDFs need the optional Epix Lockr
+Xite declared in `content.json`. EpixNet asks before downloading it.
+The viewer loads three [pinned scripts from Epix Lockr](https://github.com/EpixZone/EpixLockr-Xite/blob/3d73aba10d6df2527fcb6f74e19415023ac2f9f8/docs/shared-viewer.md)
+from the installed copy. Update the address and all three hashes together
+when changing releases.
+
 ## Tab icon
 
 Owners can open **Tab icon (favicon)** in the same sidebar to use the current blog logo, upload a PNG, JPEG or WebP, or restore the original tab icon. Choose **Sign & Publish new content**, then reopen the blog tab to see the new icon in the browser. An uploaded icon stays with the blog when it is shared.
