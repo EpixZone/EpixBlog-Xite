@@ -66,6 +66,12 @@ module.exports = async function checkFormatting({ page, reset, startPost, editBo
       ["code", /alpha `beta` gamma/]
     ]) {
       await select(mode);
+      if (mode === "rich" && action === "bold") {
+        const selections = await page.evaluate(() =>
+          window.editor.get("toolbars").styles.selections.map(selection => selection.name));
+        assert.ok(!selections.includes("text"), "the floating text controls would cover the first-line toolbar");
+        assert.ok(selections.includes("link") && selections.includes("table"), "context tools are still available");
+      }
       await button(action).click();
       assert.match(await currentMarkdown(), expected, `${mode} ${action} formats only the selected text`);
     }
